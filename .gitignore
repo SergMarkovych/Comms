@@ -28,6 +28,11 @@ TestResults/
 Thumbs.db
 .DS_Store
 
+## Local runtime SQLite durable store (pending-request store)
+comms-pending.db
+comms-pending.db-shm
+comms-pending.db-wal
+
 ## Environment-specific settings (committing only appsettings.json by default)
 # Uncomment if local secrets must stay out of git:
 # appsettings.Development.json
