@@ -6,6 +6,8 @@ namespace Comms.Types.Configurations
 
         public OnTimeout DefaultOnTimeout { get; set; } = OnTimeout.Reject;
 
+        public TimeSpan SweepInterval { get; set; } = TimeSpan.FromSeconds(15);
+
         public Dictionary<string, RequestPolicy> Policies { get; set; } = [];
     }
 }

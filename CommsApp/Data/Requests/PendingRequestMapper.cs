@@ -34,6 +34,28 @@ namespace Comms.App.Data.Requests
             return JsonSerializer.Deserialize<ApprovalRequest>(row.Payload, PayloadOptions);
         }
 
+        public static Answer ToAnswer(PendingRequestRow row)
+        {
+            if (row.Status == PendingRequestStatus.Pending)
+            {
+                return null;
+            }
+
+            var outcome = row.Status == PendingRequestStatus.TimedOut
+                ? AnswerOutcome.TimedOut
+                : AnswerOutcome.Answered;
+
+            return new Answer
+            {
+                RequestId = row.RequestId,
+                SelectedOption = row.SelectedOptionId == null
+                    ? null
+                    : new ApprovalOption(row.SelectedOptionId, row.SelectedOptionLabel),
+                AnsweredAtUtc = row.AnsweredAtUtc ?? row.Deadline,
+                Outcome = outcome,
+            };
+        }
+
         public static void ApplyAnswer(PendingRequestRow row, Answer answer)
         {
             row.Status = answer.Outcome == AnswerOutcome.TimedOut

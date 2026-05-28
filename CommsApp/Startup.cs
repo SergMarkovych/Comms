@@ -54,6 +54,8 @@ namespace CommsApp
 
             services.AddPendingRequestStore(Configuration);
 
+            services.AddApprovalEngine();
+
             services.AddRepositories();
 
             services.AddFacades();

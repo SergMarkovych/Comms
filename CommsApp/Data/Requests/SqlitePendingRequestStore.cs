@@ -70,5 +70,22 @@ namespace Comms.App.Data.Requests
 
             return rows.Select(PendingRequestMapper.ToRequest).ToList();
         }
+
+        public async Task<PendingRequestRow> GetRowAsync(Guid requestId, CancellationToken ct)
+        {
+            return await context.PendingRequests
+                .AsNoTracking()
+                .FirstOrDefaultAsync(r => r.RequestId == requestId, ct)
+                .ConfigureAwait(false);
+        }
+
+        public async Task<IReadOnlyList<PendingRequestRow>> GetPendingRowsAsync(CancellationToken ct)
+        {
+            return await context.PendingRequests
+                .AsNoTracking()
+                .Where(r => r.Status == PendingRequestStatus.Pending)
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+        }
     }
 }

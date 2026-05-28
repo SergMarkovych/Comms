@@ -61,6 +61,23 @@ namespace Comms.App.Data.Requests
             return Task.FromResult(pending);
         }
 
+        public Task<PendingRequestRow> GetRowAsync(Guid requestId, CancellationToken ct)
+        {
+            return _rows.TryGetValue(requestId, out var row)
+                ? Task.FromResult(Clone(row))
+                : Task.FromResult<PendingRequestRow>(null);
+        }
+
+        public Task<IReadOnlyList<PendingRequestRow>> GetPendingRowsAsync(CancellationToken ct)
+        {
+            IReadOnlyList<PendingRequestRow> pending = _rows.Values
+                .Where(r => r.Status == PendingRequestStatus.Pending)
+                .Select(Clone)
+                .ToList();
+
+            return Task.FromResult(pending);
+        }
+
         private static PendingRequestRow Clone(PendingRequestRow source)
         {
             return new PendingRequestRow
