@@ -150,3 +150,28 @@ Comms is built for N channels. Adding one is two steps, no core changes:
 
 The durable-row source of truth, the compare-and-set idempotency, and the timeout
 sweeper are shared across all channels — a new channel inherits them for free.
+
+## Local development secrets
+
+Secrets (the Telegram **bot token** and the Comms **signing key**) must never be
+committed. `appsettings.Development.json` is **git-ignored** for this reason.
+
+To set up local dev:
+
+1. Copy `CommsApp/appsettings.Development.example.json` to
+   `CommsApp/appsettings.Development.json` (the copy is git-ignored).
+2. Fill in your own values: `Comms:SigningKey`,
+   `Comms:Channels:approvals:Settings:BotToken`, and `:ChatId`.
+
+Each developer / parallel session needs **its own** dev bot token — one bot token is a
+single inbound consumer, so two processes polling the same token fight over updates
+(see [ADR-0002](docs/adr/0002-telegram-bot-inline-keyboard-correlation.md)).
+
+Alternatives to the local file, both also out of git:
+
+- **User secrets** (`dotnet user-secrets`), loaded automatically in Development.
+- **Environment variables** (loaded in every environment), e.g.
+  `Comms__SigningKey` and `Comms__Channels__approvals__Settings__BotToken`.
+
+In production, supply secrets via environment variables or a secret store (e.g. Key
+Vault); never via a committed file.

@@ -34,7 +34,9 @@ comms-pending.db-shm
 comms-pending.db-wal
 
 ## Environment-specific settings (committing only appsettings.json by default)
-# Uncomment if local secrets must stay out of git:
-# appsettings.Development.json
+# Local dev settings hold machine-local secrets (bot token, signing key) and are NOT tracked.
+# Copy appsettings.Development.example.json -> appsettings.Development.json and fill in locally.
+appsettings.Development.json
+# Uncomment if these must also stay out of git:
 # appsettings.Production.json
 # appsettings.Test.json
