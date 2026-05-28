@@ -35,6 +35,8 @@ namespace CommsApp
 
             services.AddConfigurations(Configuration);
 
+            services.AddCommsServices();
+
             // Helpers that live inside this app
             services.AddInternalHelpers(Configuration);
 

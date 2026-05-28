@@ -1,9 +1,20 @@
 # ADR 0001 — Comms is an in-process library, not a notification platform
 
-- Status: **Accepted**
+- Status: **Superseded by [ADR-0004](0004-m2-to-m3-service-shape.md)**
 - Date: 2026-05-28
 - Deciders: Serg
 - Tracking: AB#228
+
+> **Superseded (2026-05-28, AB#232).** The in-process library shape (M2) decided
+> here was superseded by [ADR-0004](0004-m2-to-m3-service-shape.md), which moves
+> Comms to a hosted service (`CommsApp`) + client NuGet (`CommsHelper`) (M3). The
+> trigger was multiple .NET apps needing to both send and receive on Telegram
+> under the one-token-one-consumer constraint (see ADR-0002) — which the
+> in-process shape cannot satisfy without fragmenting the bot token. The
+> rejected-alternatives analysis below (vs. a notification platform, vs. embedding
+> in AQueenApp) still holds; only the library-vs-service conclusion is replaced.
+> The `InboundOwner` / `Store` config seams designed here survive — they now
+> describe `CommsApp`'s internal configuration rather than a per-consumer choice.
 
 ## Context
 
