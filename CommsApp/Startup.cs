@@ -56,6 +56,8 @@ namespace CommsApp
 
             services.AddApprovalEngine();
 
+            services.AddTelegramChannels(Configuration);
+
             services.AddRepositories();
 
             services.AddFacades();

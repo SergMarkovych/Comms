@@ -29,6 +29,10 @@
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.5" />
   </ItemGroup>
 
+  <ItemGroup Label="Telegram">
+    <PackageVersion Include="Telegram.Bot" Version="22.9.6" />
+  </ItemGroup>
+
   <ItemGroup Label="Testing">
     <PackageVersion Include="coverlet.collector" Version="8.0.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
