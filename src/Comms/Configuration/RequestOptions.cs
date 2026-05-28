@@ -1,0 +1,10 @@
+namespace Comms.Configuration;
+
+public sealed class RequestOptions
+{
+    public TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    public OnTimeout DefaultOnTimeout { get; set; } = OnTimeout.Reject;
+
+    public Dictionary<string, RequestPolicy> Policies { get; set; } = [];
+}
