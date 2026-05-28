@@ -25,17 +25,38 @@ namespace Comms.App.Channels.Telegram
                 return;
             }
 
+            string toast;
             if (TelegramCallbackData.TryDecode(callback.Data, out var option, out var correlationToken))
             {
-                await HandleInboundAsync(correlationToken, option.Id, ct).ConfigureAwait(false);
+                var completed = await HandleInboundAsync(correlationToken, option.Id, ct).ConfigureAwait(false);
+                toast = completed ? $"Recorded: {option.Label}" : "This request was already answered or has expired.";
+
+                if (completed && callback.Message is not null)
+                {
+                    // Persistent feedback for the human: show the chosen option and drop the buttons so an
+                    // answered message can't be tapped again. Best-effort; must never fail the answer.
+                    try
+                    {
+                        await client.EditMessageText(
+                            callback.Message.Chat.Id,
+                            callback.Message.MessageId,
+                            $"{callback.Message.Text}\n\nYou chose: {option.Label}",
+                            cancellationToken: ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogDebug(ex, "Could not edit answered message.");
+                    }
+                }
             }
             else
             {
+                toast = "Unrecognized response.";
                 logger.LogWarning("Discarded Telegram callback with unparseable callback_data.");
             }
 
-            // Always answer within 10s so the button stops spinning, even on a no-op / rejected token.
-            await client.AnswerCallbackQuery(callback.Id, cancellationToken: ct).ConfigureAwait(false);
+            // Always answer within 10s so the button stops spinning and the human sees a confirmation.
+            await client.AnswerCallbackQuery(callback.Id, text: toast, cancellationToken: ct).ConfigureAwait(false);
         }
 
         public async Task<bool> HandleInboundAsync(string correlationToken, string selectedOptionId, CancellationToken ct)
