@@ -52,6 +52,8 @@ namespace CommsApp
 
             services.AddDbContexts(Configuration);
 
+            services.AddPendingRequestStore(Configuration);
+
             services.AddRepositories();
 
             services.AddFacades();

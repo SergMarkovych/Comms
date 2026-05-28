@@ -9,5 +9,7 @@ namespace Comms.App.Abstractions
         Task<bool> TryCompleteAsync(Guid requestId, Answer answer, CancellationToken ct);
 
         Task<ApprovalRequest> FindAsync(Guid requestId, CancellationToken ct);
+
+        Task<IReadOnlyList<ApprovalRequest>> GetPendingAsync(CancellationToken ct);
     }
 }
