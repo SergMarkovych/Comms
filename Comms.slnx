@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="CommsApp/CommsApp.csproj" />
+  <Project Path="CommsAppTest/CommsAppTest.csproj" />
+  <Project Path="CommsHelper/CommsHelper.csproj" />
+  <Project Path="CommsNuGet/CommsNuGet.csproj" />
+  <Project Path="CommsTester/CommsTester.csproj" />
+  <Project Path="CommsTypes/CommsTypes.csproj" />
+</Solution>
