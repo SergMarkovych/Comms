@@ -31,6 +31,8 @@ public static class CommsServiceCollectionExtensions
 
         services.AddSingleton<IChannelFactory, ChannelFactory>();
 
+        services.AddSingleton<ICorrelationTokenService, CorrelationTokenService>();
+
         return services;
     }
 }

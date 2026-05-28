@@ -8,6 +8,13 @@ public sealed class CommsOptionsValidator : IValidateOptions<CommsOptions>
     {
         var failures = new List<string>();
 
+        if (string.IsNullOrWhiteSpace(options.SigningKey))
+        {
+            failures.Add(
+                "Comms.SigningKey is required (the correlation-token HMAC signing key); "
+                + "supply it from configuration or an environment variable.");
+        }
+
         if (!string.IsNullOrWhiteSpace(options.DefaultChannel)
             && !options.Channels.ContainsKey(options.DefaultChannel))
         {

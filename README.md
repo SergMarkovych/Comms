@@ -109,12 +109,15 @@ public sealed class DeployGate(ICommsClient comms)
         // Sends a Telegram message with inline confirm/deny buttons, then awaits
         // the human's tap. Resolves when the human answers, or applies the
         // policy's OnTimeout (Reject for destructive actions) if the wait expires.
-        var answer = await comms.AskAsync(
-            channelId: "telegram-approvals",
-            policy:    "deploy-approval",
-            question:  $"Approve deploy?\n{summary}",
-            choices:   YesNo.Confirm,
-            ct);
+        var request = new ApprovalRequest
+        {
+            ChannelId  = "telegram-approvals",
+            PolicyName = "deploy-approval",
+            Question   = $"Approve deploy?\n{summary}",
+            Choices    = [YesNo.Confirm, YesNo.Deny],
+        };
+
+        var answer = await comms.AskAsync(request, ct);
 
         return answer.IsConfirmed;
     }

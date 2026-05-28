@@ -9,6 +9,9 @@ public sealed class CommsOptions
     [Required(AllowEmptyStrings = false)]
     public string DefaultChannel { get; set; } = string.Empty;
 
+    [Required(AllowEmptyStrings = false)]
+    public string SigningKey { get; set; } = string.Empty;
+
     public InboundOwner InboundOwner { get; set; } = InboundOwner.InProcess;
 
     public StoreKind Store { get; set; } = StoreKind.Sqlite;

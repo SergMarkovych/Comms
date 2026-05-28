@@ -17,6 +17,7 @@ public class CommsOptionsBindingTests
         var config = BuildConfig(new Dictionary<string, string?>
         {
             ["Comms:DefaultChannel"] = "telegram",
+            ["Comms:SigningKey"] = "secret",
             ["Comms:InboundOwner"] = "SharedService",
             ["Comms:Store"] = "InMemory",
             ["Comms:Channels:telegram:Mode"] = "Bot",
@@ -52,6 +53,7 @@ public class CommsOptionsBindingTests
         var config = BuildConfig(new Dictionary<string, string?>
         {
             ["Comms:DefaultChannel"] = "telegram",
+            ["Comms:SigningKey"] = "secret",
             ["Comms:Channels:telegram:Mode"] = "Bot",
         });
 

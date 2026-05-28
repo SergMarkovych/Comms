@@ -27,6 +27,7 @@ public class CommsOptionsValidationTests
     {
         var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string?>
         {
+            ["Comms:SigningKey"] = "secret",
             ["Comms:Channels:telegram:Mode"] = "Bot",
         });
 
@@ -39,10 +40,23 @@ public class CommsOptionsValidationTests
         var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string?>
         {
             ["Comms:DefaultChannel"] = "slack",
+            ["Comms:SigningKey"] = "secret",
             ["Comms:Channels:telegram:Mode"] = "Bot",
         });
 
         Assert.Contains("slack", ex.Message);
         Assert.Contains("Channels", ex.Message);
+    }
+
+    [Fact]
+    public async Task MissingSigningKey_FailsOnStart_AndNamesField()
+    {
+        var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string?>
+        {
+            ["Comms:DefaultChannel"] = "telegram",
+            ["Comms:Channels:telegram:Mode"] = "Bot",
+        });
+
+        Assert.Contains("SigningKey", ex.Message);
     }
 }

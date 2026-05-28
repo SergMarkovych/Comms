@@ -2,7 +2,7 @@ namespace Comms.Models;
 
 public sealed record NotifyMessage
 {
-    public required string Body { get; init; }
-    public string? Channel { get; init; }
+    public required string Text { get; init; }
+    public string? ChannelId { get; init; }
     public Severity Severity { get; init; } = Severity.Info;
 }
