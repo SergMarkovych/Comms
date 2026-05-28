@@ -1,4 +1,5 @@
 using Comms.App.Data;
+using Comms.App.Data.Requests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,6 +19,10 @@ namespace CommsApp
                 // Uncomment once ConnectionStrings:Default is set and the first migration exists.
                 // Left commented so the freshly scaffolded app boots without a real SQL connection.
                 // context.Database.Migrate();
+
+                // The durable pending-request store (Sqlite/Shared) has no migrations; create its
+                // schema on startup so the bowtie store works out of the box. Null for InMemory.
+                services.GetService<PendingRequestContext>()?.Database.EnsureCreated();
             }
 
             host.Run();
