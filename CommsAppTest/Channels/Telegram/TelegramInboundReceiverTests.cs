@@ -10,26 +10,29 @@ using Telegram.Bot.Types;
 
 namespace Comms.Tests.Channels.Telegram
 {
+    // The decode -> verify -> complete -> answer logic moved out of TelegramInboundReceiver into the
+    // shared TelegramUpdateProcessor (ADR-0002), which both long-poll and webhook delegate to. These
+    // tests target the processor directly; the long-poll receiver is now a thin pass-through.
     [TestClass]
     public class TelegramInboundReceiverTests
     {
         private const string SigningKey = "telegram-inbound-test-signing-key";
 
         [TestMethod]
-        public async Task HandleUpdate_ConfirmCallback_CompletesWithConfirm_AndAnswersCallback()
+        public async Task ProcessUpdate_ConfirmCallback_CompletesWithConfirm_AndAnswersCallback()
         {
             // Retrieve
             var client = new FakeTelegramBotClient();
             var engine = new FakeApprovalEngine();
             var tokenService = NewTokenService();
-            var receiver = NewReceiver(engine, tokenService);
+            var processor = NewProcessor(engine, tokenService);
 
             var requestId = Guid.NewGuid();
             var token = tokenService.Mint(requestId);
             var update = CallbackUpdate("cb-1", TelegramCallbackData.Encode(YesNo.Confirm, token));
 
             // Capture
-            await receiver.HandleUpdateAsync(client, update, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
 
             // Action / Assert
             Assert.AreEqual(1, engine.CompleteCallCount, "Confirm callback should drive exactly one completion.");
@@ -41,17 +44,17 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
-        public async Task HandleUpdate_DenyCallback_CompletesWithDeny_AndAnswersCallback()
+        public async Task ProcessUpdate_DenyCallback_CompletesWithDeny_AndAnswersCallback()
         {
             var client = new FakeTelegramBotClient();
             var engine = new FakeApprovalEngine();
             var tokenService = NewTokenService();
-            var receiver = NewReceiver(engine, tokenService);
+            var processor = NewProcessor(engine, tokenService);
 
             var token = tokenService.Mint(Guid.NewGuid());
             var update = CallbackUpdate("cb-2", TelegramCallbackData.Encode(YesNo.Deny, token));
 
-            await receiver.HandleUpdateAsync(client, update, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(1, engine.CompleteCallCount, "Deny callback should drive exactly one completion.");
             Assert.AreEqual(YesNo.Deny.Id, engine.LastOption.Id, "Deny action should map to the Deny option.");
@@ -61,15 +64,15 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
-        public async Task HandleUpdate_GarbageCallbackData_DoesNotComplete_ButStillAnswersCallback()
+        public async Task ProcessUpdate_GarbageCallbackData_DoesNotComplete_ButStillAnswersCallback()
         {
             var client = new FakeTelegramBotClient();
             var engine = new FakeApprovalEngine();
-            var receiver = NewReceiver(engine, NewTokenService());
+            var processor = NewProcessor(engine, NewTokenService());
 
             var update = CallbackUpdate("cb-3", "not-a-valid-payload");
 
-            await receiver.HandleUpdateAsync(client, update, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(0, engine.CompleteCallCount, "Unparseable callback_data must not resume any request.");
 
@@ -78,18 +81,18 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
-        public async Task HandleUpdate_TamperedToken_DoesNotComplete_ButStillAnswersCallback()
+        public async Task ProcessUpdate_TamperedToken_DoesNotComplete_ButStillAnswersCallback()
         {
             var client = new FakeTelegramBotClient();
             var engine = new FakeApprovalEngine();
             var tokenService = NewTokenService();
-            var receiver = NewReceiver(engine, tokenService);
+            var processor = NewProcessor(engine, tokenService);
 
             var token = tokenService.Mint(Guid.NewGuid());
             var tampered = (token[0] == 'A' ? 'B' : 'A') + token[1..];
             var update = CallbackUpdate("cb-4", TelegramCallbackData.ConfirmAction + ":" + tampered);
 
-            await receiver.HandleUpdateAsync(client, update, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(0, engine.CompleteCallCount, "A tampered token must be rejected before any completion.");
 
@@ -97,13 +100,27 @@ namespace Comms.Tests.Channels.Telegram
             Assert.AreEqual("cb-4", answer.CallbackQueryId, "A rejected-token callback must still be answered.");
         }
 
-        private static TelegramInboundReceiver NewReceiver(
+        [TestMethod]
+        public async Task ProcessUpdate_NonCallbackUpdate_IsNoOp_AndAnswersNothing()
+        {
+            var client = new FakeTelegramBotClient();
+            var engine = new FakeApprovalEngine();
+            var processor = NewProcessor(engine, NewTokenService());
+
+            var update = new Update { Message = new Message() };
+
+            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(0, engine.CompleteCallCount, "A non-callback update must not complete any request.");
+            Assert.IsTrue(client.Requests.IsEmpty, "A non-callback update has no callback query to answer.");
+        }
+
+        private static TelegramUpdateProcessor NewProcessor(
             FakeApprovalEngine engine, ICorrelationTokenService tokenService) =>
             new(
-                new FakeTelegramBotClient(),
                 engine,
                 tokenService,
-                NullLogger<TelegramInboundReceiver>.Instance);
+                NullLogger<TelegramUpdateProcessor>.Instance);
 
         private static ICorrelationTokenService NewTokenService() =>
             new CorrelationTokenService(Options.Create(new CommsSettings

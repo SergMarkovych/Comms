@@ -1,6 +1,5 @@
 using Comms.App.Abstractions;
 using Comms.App.Channels.Telegram;
-using Comms.App.Engine;
 using Comms.Types.Configurations;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,7 +13,12 @@ public static partial class ServicesExtensions
     {
         var settings = configuration.GetSection(CommsSettings.SectionName).Get<CommsSettings>() ?? new CommsSettings();
 
-        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        // The decode -> verify -> complete -> answer path is shared by both inbound transports
+        // (long-poll and webhook), so it is registered once regardless of any channel's mode.
+        services.AddSingleton<ITelegramUpdateProcessor, TelegramUpdateProcessor>();
+
+        var seenLongPollTokens = new HashSet<string>(StringComparer.Ordinal);
+        var seenWebhookTokens = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (channelId, channelSettings) in settings.Channels)
         {
@@ -27,18 +31,25 @@ public static partial class ServicesExtensions
             // transport so sends work in both LongPoll and Webhook modes.
             RegisterChannel(services, channelId, options);
 
-            // Only LongPoll owns an in-process inbound consumer here; Webhook inbound is T6/AB#225.
-            if (!Enum.TryParse<TelegramTransportMode>(channelSettings.Mode, ignoreCase: true, out var mode)
-                || mode != TelegramTransportMode.LongPoll)
+            // One bot token = one inbound consumer (ADR-0002). Dedupe per mode so two channels
+            // sharing a token do not start two competing consumers.
+            switch (options.Mode)
             {
-                continue;
-            }
+                case TelegramTransportMode.LongPoll:
+                    if (seenLongPollTokens.Add(options.BotToken))
+                    {
+                        RegisterLongPollReceiver(services, options);
+                    }
 
-            // One bot token = one inbound consumer (ADR-0002). Dedupe so two channels sharing a
-            // token do not start two competing long-poll loops.
-            if (seenTokens.Add(options.BotToken))
-            {
-                RegisterLongPollReceiver(services, options);
+                    break;
+
+                case TelegramTransportMode.Webhook:
+                    if (seenWebhookTokens.Add(options.BotToken))
+                    {
+                        RegisterWebhookRegistrar(services, options);
+                    }
+
+                    break;
             }
         }
     }
@@ -62,8 +73,15 @@ public static partial class ServicesExtensions
     {
         services.AddSingleton<IHostedService>(sp => new TelegramInboundReceiver(
             sp.GetRequiredKeyedService<ITelegramBotClient>(options.ChannelId),
-            sp.GetRequiredService<IApprovalEngine>(),
-            sp.GetRequiredService<ICorrelationTokenService>(),
+            sp.GetRequiredService<ITelegramUpdateProcessor>(),
             sp.GetRequiredService<ILogger<TelegramInboundReceiver>>()));
+    }
+
+    private static void RegisterWebhookRegistrar(IServiceCollection services, TelegramChannelOptions options)
+    {
+        services.AddSingleton<IHostedService>(sp => new TelegramWebhookRegistrar(
+            sp.GetRequiredKeyedService<ITelegramBotClient>(options.ChannelId),
+            sp.GetRequiredKeyedService<TelegramChannelOptions>(options.ChannelId),
+            sp.GetRequiredService<ILogger<TelegramWebhookRegistrar>>()));
     }
 }
