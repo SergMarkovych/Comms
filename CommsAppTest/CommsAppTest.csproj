@@ -33,6 +33,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CommsApp\CommsApp.csproj" />
+    <ProjectReference Include="..\CommsHelper\CommsHelper.csproj" />
   </ItemGroup>
 
 </Project>

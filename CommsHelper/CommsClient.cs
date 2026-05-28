@@ -1,0 +1,114 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using Comms.Dto;
+using Comms.Models;
+using Microsoft.Extensions.Options;
+
+namespace Comms.Helper
+{
+    public sealed class CommsClient(HttpClient httpClient, IOptions<CommsClientOptions> options) : ICommsClient
+    {
+        private readonly CommsClientOptions _options = options.Value;
+
+        public async Task NotifyAsync(NotifyMessage msg, CancellationToken ct)
+        {
+            var response = await httpClient
+                .PostAsJsonAsync("api/comms/notify", msg, ct)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+        }
+
+        public async Task<Answer> AskAsync(ApprovalRequest request, CancellationToken ct)
+        {
+            var createResponse = await httpClient
+                .PostAsJsonAsync("api/comms/requests", request, ct)
+                .ConfigureAwait(false);
+            createResponse.EnsureSuccessStatusCode();
+
+            var created = await createResponse.Content
+                .ReadFromJsonAsync<CreatedRequestDto>(ct)
+                .ConfigureAwait(false);
+
+            if (created == null || created.RequestId == Guid.Empty)
+            {
+                throw new HttpRequestException("CreateRequest returned no request id.");
+            }
+
+            return await PollForAnswerAsync(created.RequestId, ct).ConfigureAwait(false);
+        }
+
+        // Long-poll loop: each GET blocks server-side up to PollWaitSeconds and returns 200+Answer
+        // once the request resolves (answered, or timed-out by the server's sweeper) or 204 to re-poll.
+        // The server persists the outcome, so a dropped connection or transient 5xx is recoverable by
+        // simply re-issuing the GET after a short backoff — no client-side state to lose. The loop ends
+        // on the first 200, on ct cancellation, or when the absolute MaxTotalWait deadline is crossed
+        // (guards against a permanently-unreachable server hanging the caller forever).
+        private async Task<Answer> PollForAnswerAsync(Guid requestId, CancellationToken ct)
+        {
+            var requestUri = new Uri(
+                $"api/comms/requests/{requestId}/answer?wait={_options.PollWaitSeconds}",
+                UriKind.Relative);
+            var stopwatch = Stopwatch.StartNew();
+
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (stopwatch.Elapsed > _options.MaxTotalWait)
+                {
+                    throw new TimeoutException(
+                        $"No answer for request {requestId} within {_options.MaxTotalWait}.");
+                }
+
+                HttpResponseMessage response;
+                try
+                {
+                    response = await httpClient.GetAsync(requestUri, ct).ConfigureAwait(false);
+                }
+                catch (HttpRequestException) when (!ct.IsCancellationRequested)
+                {
+                    await BackoffAsync(ct).ConfigureAwait(false);
+                    continue;
+                }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    await BackoffAsync(ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                using (response)
+                {
+                    if (response.StatusCode == HttpStatusCode.NoContent)
+                    {
+                        continue;
+                    }
+
+                    if ((int)response.StatusCode >= 500)
+                    {
+                        await BackoffAsync(ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    response.EnsureSuccessStatusCode();
+
+                    var answer = await response.Content
+                        .ReadFromJsonAsync<Answer>(ct)
+                        .ConfigureAwait(false);
+
+                    if (answer != null)
+                    {
+                        return answer;
+                    }
+
+                    await BackoffAsync(ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private Task BackoffAsync(CancellationToken ct)
+        {
+            return Task.Delay(_options.RetryBackoff, ct);
+        }
+    }
+}
