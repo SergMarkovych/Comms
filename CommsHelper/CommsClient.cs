@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Comms.Dto;
 using Comms.Models;
 using Microsoft.Extensions.Options;
@@ -11,10 +13,18 @@ namespace Comms.Helper
     {
         private readonly CommsClientOptions _options = options.Value;
 
+        // The Comms service serializes enums as camelCase strings (its global JSON convention,
+        // e.g. AnswerOutcome "answered"/"timedOut"). Default client options read enums as numbers
+        // and throw on the string form, so the client must mirror the service's converter.
+        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+        {
+            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        };
+
         public async Task NotifyAsync(NotifyMessage msg, CancellationToken ct)
         {
             var response = await httpClient
-                .PostAsJsonAsync("api/comms/notify", msg, ct)
+                .PostAsJsonAsync("api/comms/notify", msg, JsonOptions, ct)
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
         }
@@ -22,12 +32,12 @@ namespace Comms.Helper
         public async Task<Answer> AskAsync(ApprovalRequest request, CancellationToken ct)
         {
             var createResponse = await httpClient
-                .PostAsJsonAsync("api/comms/requests", request, ct)
+                .PostAsJsonAsync("api/comms/requests", request, JsonOptions, ct)
                 .ConfigureAwait(false);
             createResponse.EnsureSuccessStatusCode();
 
             var created = await createResponse.Content
-                .ReadFromJsonAsync<CreatedRequestDto>(ct)
+                .ReadFromJsonAsync<CreatedRequestDto>(JsonOptions, ct)
                 .ConfigureAwait(false);
 
             if (created == null || created.RequestId == Guid.Empty)
@@ -93,7 +103,7 @@ namespace Comms.Helper
                     response.EnsureSuccessStatusCode();
 
                     var answer = await response.Content
-                        .ReadFromJsonAsync<Answer>(ct)
+                        .ReadFromJsonAsync<Answer>(JsonOptions, ct)
                         .ConfigureAwait(false);
 
                     if (answer != null)
