@@ -1,0 +1,67 @@
+using Comms.App.Business.Comms;
+using Comms.Models;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Comms.App.Controllers
+{
+    // TODO: protect endpoints once an authentication scheme is wired in `ServiceExtensions.cs`.
+    //       Then add `[Microsoft.AspNetCore.Authorization.Authorize]` here (or per-action).
+    [ApiController]
+    [Route("api/[controller]")]
+    public class CommsController(ICommsFacade commsFacade) : ControllerBase
+    {
+        private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
+
+        [HttpPost("notify")]
+        public async Task<IActionResult> Notify([FromBody] NotifyMessage message)
+        {
+            var result = await commsFacade.Notify(message).ConfigureAwait(false);
+            return result.IsSuccess ? Accepted() : BadRequest(result.Error);
+        }
+
+        [HttpPost("requests")]
+        public async Task<IActionResult> CreateRequest([FromBody] ApprovalRequest request)
+        {
+            var result = await commsFacade.CreateRequest(request).ConfigureAwait(false);
+            if (!result.IsSuccess)
+            {
+                return BadRequest(result.Error);
+            }
+
+            return AcceptedAtAction(nameof(GetStatus), new { id = result.Value.RequestId }, result.Value);
+        }
+
+        [HttpGet("requests/{id}/answer")]
+        public async Task<IActionResult> GetAnswer(Guid id, [FromQuery] int? wait)
+        {
+            var result = await commsFacade.AwaitAnswer(id, ClampWait(wait)).ConfigureAwait(false);
+
+            // A success envelope with a null Value means "still pending after the wait" — re-poll.
+            return result.Value == null ? NoContent() : Ok(result.Value);
+        }
+
+        [HttpGet("requests/{id}")]
+        public async Task<IActionResult> GetStatus(Guid id)
+        {
+            var result = await commsFacade.GetStatus(id).ConfigureAwait(false);
+            return result.IsSuccess ? Ok(result.Value) : NotFound(result.Error);
+        }
+
+        private static TimeSpan ClampWait(int? waitSeconds)
+        {
+            if (waitSeconds == null)
+            {
+                return DefaultWait;
+            }
+
+            if (waitSeconds.Value <= 0)
+            {
+                return TimeSpan.Zero;
+            }
+
+            var requested = TimeSpan.FromSeconds(waitSeconds.Value);
+            return requested > MaxWait ? MaxWait : requested;
+        }
+    }
+}

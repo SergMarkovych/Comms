@@ -62,6 +62,8 @@ namespace CommsApp
 
             services.AddFacades();
 
+            services.AddCommsFacade();
+
             services.AddHealthChecks();
         }
 
