@@ -141,28 +141,16 @@ az webapp deploy \
 
 ---
 
-## 9. Required app-code change — WAL mode (OWNER ACTION)
+## 9. WAL mode — already implemented (no owner action)
 
-The Azure Files SMB mount works reliably with SQLite only when WAL (Write-Ahead Log) mode
-is enabled. Without WAL, concurrent connections use exclusive file locks that stall over SMB.
+The Azure Files SMB mount works reliably with SQLite only in WAL (Write-Ahead Log) mode;
+the default rollback journal takes exclusive locks that stall/corrupt over SMB. **This is
+already done in code** — `CommsApp/Program.cs` runs `PRAGMA journal_mode=WAL;` on the SQLite
+store at startup (provider-guarded via `Database.IsSqlite()`, so the InMemory test path is
+unaffected). No owner action needed.
 
-In the app's DbContext initialization or startup, execute this pragma once on the connection:
-
-```csharp
-PRAGMA journal_mode=WAL;
-```
-
-With Microsoft.Data.Sqlite this is typically:
-
-```csharp
-connection.Execute("PRAGMA journal_mode=WAL;");
-```
-
-Or via EFCore in OnConfiguring / after-open event. The exact location depends on where
-`DbContext` opens its connection — grep for `DbContextOptionsBuilder` or `SqliteConnection`.
-
-The WAL files (`comms-pending.db-shm` and `comms-pending.db-wal`) will also land on the
-Azure Files share, which is correct — they must be co-located with the main `.db` file.
+The WAL side-car files (`comms-pending.db-shm`, `comms-pending.db-wal`) land on the Azure
+Files share alongside the main `.db` — that is correct; they must be co-located.
 
 ---
 

@@ -22,7 +22,16 @@ namespace CommsApp
 
                 // The durable pending-request store (Sqlite/Shared) has no migrations; create its
                 // schema on startup so the bowtie store works out of the box. Null for InMemory.
-                services.GetService<PendingRequestContext>()?.Database.EnsureCreated();
+                var pendingContext = services.GetService<PendingRequestContext>();
+                pendingContext?.Database.EnsureCreated();
+
+                // SQLite over the Azure Files SMB mount needs WAL journal mode; the default
+                // rollback journal takes exclusive locks that stall/corrupt over SMB. Persisted
+                // in the db file, so setting it once on startup is enough. Skip for InMemory.
+                if (pendingContext is not null && pendingContext.Database.IsSqlite())
+                {
+                    pendingContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                }
             }
 
             host.Run();
