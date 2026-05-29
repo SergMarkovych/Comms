@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Comms.Dto;
 using Comms.Helper;
 using Comms.Models;
@@ -12,6 +14,16 @@ namespace Comms.Tests.Helper
     public class CommsClientTests
     {
         private static readonly Uri BaseAddress = new("https://comms.test/");
+
+        // Mirror of the Comms service's JSON convention (CommsApp/Startup.cs:28-34): web defaults plus a
+        // camelCase string-enum converter. Stub response bodies must use this so the wire format is faithful
+        // to what the real service emits (e.g. "outcome":"answered", not the numeric "outcome":0 a no-options
+        // serialize would produce). A non-faithful body is why these tests stayed green while the client was
+        // broken against real responses.
+        private static readonly JsonSerializerOptions ServiceOptions = new(JsonSerializerDefaults.Web)
+        {
+            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        };
 
         [TestMethod]
         public async Task NotifyAsync_PostsNotifyEndpoint_WithMessageBody()
@@ -164,7 +176,7 @@ namespace Comms.Tests.Helper
         {
             var response = new HttpResponseMessage(HttpStatusCode.Accepted)
             {
-                Content = JsonContent.Create(new CreatedRequestDto { RequestId = requestId }),
+                Content = JsonContent.Create(new CreatedRequestDto { RequestId = requestId }, options: ServiceOptions),
             };
             return Task.FromResult(response);
         }
@@ -186,7 +198,7 @@ namespace Comms.Tests.Helper
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = JsonContent.Create(answer),
+                Content = JsonContent.Create(answer, options: ServiceOptions),
             };
         }
 

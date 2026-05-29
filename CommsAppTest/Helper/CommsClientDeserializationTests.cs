@@ -92,6 +92,71 @@ namespace Comms.Tests.Helper
                 "Answer should carry the created request id.");
         }
 
+        // Client -> server direction: NotifyMessage carries the Severity enum. The client POSTs with its own
+        // JsonOptions (web defaults + camelCase string-enum converter), so Severity must land on the wire as
+        // the camelCase string "warning" — and the service's controller binding (web defaults + the same
+        // converter, CommsApp/Startup.cs:28-34) must read it back to Severity.Warning. This locks the POST
+        // wire format and proves both sides agree; the same class of bug as the Answer round trip, just the
+        // other direction.
+        [TestMethod]
+        public async Task NotifyAsync_PostsSeverityAsCamelCaseString_ServiceParsesItBack()
+        {
+            var handler = new StubHttpMessageHandler((_, _, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)));
+            var client = CreateClient(handler);
+            var message = new NotifyMessage { Text = "Deploy done.", ChannelId = "telegram", Severity = Severity.Warning };
+
+            await client.NotifyAsync(message, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.IsTrue(handler.Received.TryDequeue(out var sent), "Notify should issue exactly one request.");
+            StringAssert.Contains(sent.Body, "\"severity\":\"warning\"",
+                $"Client must POST Severity as the service's camelCase string enum; got body '{sent.Body}'.");
+
+            // Round-trip the captured wire body through the SERVICE's options to model the controller binding.
+            var bound = JsonSerializer.Deserialize<NotifyMessage>(sent.Body, ServiceOptions);
+            Assert.IsNotNull(bound, "Service binding should deserialize the posted NotifyMessage.");
+            Assert.AreEqual(Severity.Warning, bound.Severity,
+                $"Service must read the posted Severity back as Warning; got {bound.Severity}.");
+            Assert.AreEqual("Deploy done.", bound.Text,
+                $"Service must read the posted text; got '{bound.Text}'.");
+        }
+
+        // Client -> server direction: ApprovalRequest carries Severity plus the ApprovalOption list (Choices).
+        // Confirms the client's POST body is service-faithful for the enum AND that the option records survive
+        // the round trip through the service's binding.
+        [TestMethod]
+        public async Task AskAsync_PostsApprovalRequest_ServiceParsesSeverityAndChoices()
+        {
+            var requestId = Guid.NewGuid();
+            var answer = new Answer
+            {
+                RequestId = requestId,
+                SelectedOption = YesNo.Confirm,
+                AnsweredAtUtc = DateTimeOffset.UtcNow,
+                Outcome = AnswerOutcome.Answered,
+            };
+            var answerBody = JsonSerializer.Serialize(answer, ServiceOptions);
+            var handler = new StubHttpMessageHandler((req, index, _) =>
+                Task.FromResult(index == 0 ? Created(requestId) : Ok(answerBody)));
+            var client = CreateClient(handler);
+
+            await client.AskAsync(Request(), CancellationToken.None).ConfigureAwait(false);
+
+            var posted = handler.Received.ToArray();
+            Assert.AreEqual(HttpMethod.Post, posted[0].Method, "First call should create the request.");
+            StringAssert.Contains(posted[0].Body, "\"severity\":\"warning\"",
+                $"Client must POST Severity as the service's camelCase string enum; got body '{posted[0].Body}'.");
+
+            var bound = JsonSerializer.Deserialize<ApprovalRequest>(posted[0].Body, ServiceOptions);
+            Assert.IsNotNull(bound, "Service binding should deserialize the posted ApprovalRequest.");
+            Assert.AreEqual(Severity.Warning, bound.Severity,
+                $"Service must read the posted Severity back as Warning; got {bound.Severity}.");
+            Assert.AreEqual(YesNo.Choices.Count, bound.Choices.Count,
+                $"Service must read every posted choice; got {bound.Choices.Count}.");
+            Assert.AreEqual(YesNo.Confirm.Id, bound.Choices[0].Id,
+                $"First posted choice should round-trip as Confirm; got '{bound.Choices[0].Id}'.");
+        }
+
         private static CommsClient CreateClient(StubHttpMessageHandler handler)
         {
             var httpClient = new HttpClient(handler) { BaseAddress = BaseAddress };
