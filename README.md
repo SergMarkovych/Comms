@@ -151,6 +151,36 @@ Comms is built for N channels. Adding one is two steps, no core changes:
 The durable-row source of truth, the compare-and-set idempotency, and the timeout
 sweeper are shared across all channels — a new channel inherits them for free.
 
+## API authentication
+
+The Comms HTTP API (`api/comms/*`) supports an **opt-in API-key gate**. It is **off by
+default** so local development and existing callers keep working with no config change.
+
+- **Server** — set `Comms:ApiKey` to a non-empty secret. When set, every request to an
+  `api/comms/*` endpoint must present a matching `X-Comms-Api-Key` header; missing or
+  mismatched keys are rejected with `401` before the action runs (the comparison is
+  constant-time). When `Comms:ApiKey` is empty or unset, the gate is disabled and the
+  endpoints are open.
+- **Client** — set `CommsClient:ApiKey` on the consumer to the same value. The typed
+  `ICommsClient` then attaches the `X-Comms-Api-Key` header to every request automatically.
+  Leave it empty when the service has no key configured.
+
+`Comms:ApiKey` and `CommsClient:ApiKey` are **secrets**: supply them via user-secrets,
+environment variables (`Comms__ApiKey`, `CommsClient__ApiKey`), or a secret store — never a
+committed config file — and they are never logged.
+
+Two endpoints are intentionally **exempt** from the API key:
+
+- The Telegram webhook (`webhook/telegram/*`) authenticates with its own
+  `X-Telegram-Bot-Api-Secret-Token` (Telegram cannot present an app key). See ADR-0002.
+- `/health` stays open for liveness probes.
+
+The API key is a simple shared-secret gate, not an identity scheme. The intended
+**production upgrade is Entra ID / JWT bearer authentication** on the same `api/comms/*`
+surface; the gate is the documented seam for that swap (replace the API-key middleware with
+`AddAuthentication(...).AddJwtBearer(...)` + `[Authorize]`, keeping the webhook and health
+exemptions and the client header plumbing the same shape). Entra is **not** implemented here.
+
 ## Local development secrets
 
 Secrets (the Telegram **bot token** and the Comms **signing key**) must never be

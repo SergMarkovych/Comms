@@ -4,8 +4,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Comms.App.Controllers
 {
-    // TODO: protect endpoints once an authentication scheme is wired in `ServiceExtensions.cs`.
-    //       Then add `[Microsoft.AspNetCore.Authorization.Authorize]` here (or per-action).
+    // These endpoints are gated by the opt-in API-key middleware mounted over /api/comms in
+    // Startup.Configure (header X-Comms-Api-Key, constant-time compare). When Comms:ApiKey is unset the
+    // gate is off for local dev. The intended production upgrade is Entra ID / JWT bearer + [Authorize];
+    // the gate is the documented seam for that swap.
     [ApiController]
     [Route("api/[controller]")]
     public class CommsController(ICommsFacade commsFacade) : ControllerBase

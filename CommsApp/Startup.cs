@@ -1,4 +1,5 @@
 using Comms.App.DependencyInjection;
+using Comms.App.Middleware;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -72,6 +73,16 @@ namespace CommsApp
             const string healthPath = "/health";
 
             app.UseRouting();
+
+            // Opt-in API-key gate, mounted ONLY over /api/comms so the Telegram webhook
+            // (webhook/telegram/*, own secret-token gate) and /health stay reachable without a key.
+            // Empty/unset Comms:ApiKey => gate disabled (local dev + existing callers unaffected).
+            // The key is a secret read straight from configuration and is never logged.
+            var apiKey = Configuration["Comms:ApiKey"] ?? string.Empty;
+            app.UseWhen(
+                context => context.Request.Path.StartsWithSegments("/api/comms"),
+                branch => branch.UseMiddleware<ApiKeyAuthenticationMiddleware>(apiKey));
+
             app.UseAuthorization();
 
             app.UseEndpoints(endpoints =>
