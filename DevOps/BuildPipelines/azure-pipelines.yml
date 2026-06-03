@@ -67,7 +67,9 @@ steps:
       command: 'push'
       packagesToPush: '$(Build.ArtifactStagingDirectory)/nuget/*.nupkg'
       nuGetFeedType: 'internal'
-      publishVstsFeed: 'myaitesting2026'
+      # Explicit feed GUID, not the bare name: org-scoped feed names resolve inconsistently
+      # from a project pipeline (the push target GUID varied per build). This is feed myaitesting2026.
+      publishVstsFeed: '0938557d-3600-4bf3-b46e-114f99258f7c'
 
   - task: DotNetCoreCLI@2
     displayName: 'Publish CommsApp'
