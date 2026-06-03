@@ -1,5 +1,6 @@
-# Azure Pipelines build for CommsApp.
-# Adjust trigger branches, agent pool, and artifact name to match your environment.
+# Azure Pipelines build for Comms — build/test the app, and pack+push the Comms NuGet
+# (CommsHelper + CommsMessages DLLs) to the myaitesting2026 Azure Artifacts feed so consumers
+# (e.g. AQueenApp, AB#295) restore it instead of a cross-repo ProjectReference. AB#302.
 
 trigger:
   branches:
@@ -7,12 +8,19 @@ trigger:
       - main
       - master
 
+pr:
+  branches:
+    include:
+      - master
+
 pool:
   vmImage: 'windows-latest'
 
 variables:
   buildConfiguration: 'Release'
-  solution: '$(Build.SourcesDirectory)/CommsApp.slnx'
+  solution: '$(Build.SourcesDirectory)/Comms.slnx'
+  # Build-driven package version; the hand-pushed 1.0.0 stays reserved. Consumers pin deliberately.
+  packageVersion: '1.0.$(Build.BuildId)'
 
 steps:
   - task: UseDotNet@2
@@ -21,11 +29,11 @@ steps:
       packageType: 'sdk'
       version: '10.x'
 
-  - task: DotNetCoreCLI@2
+  - task: NuGetAuthenticate@1
+    displayName: 'Authenticate to Azure Artifacts (myaitesting2026)'
+
+  - script: dotnet restore "$(solution)"
     displayName: 'Restore'
-    inputs:
-      command: 'restore'
-      projects: '$(solution)'
 
   - task: DotNetCoreCLI@2
     displayName: 'Build'
@@ -40,6 +48,26 @@ steps:
       command: 'test'
       projects: '**/*AppTest.csproj'
       arguments: '--configuration $(buildConfiguration) --no-build --collect:"XPlat Code Coverage"'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Pack Comms NuGet'
+    inputs:
+      command: 'pack'
+      packagesToPack: 'CommsNuGet/CommsNuGet.csproj'
+      configuration: '$(buildConfiguration)'
+      nobuild: true
+      packDirectory: '$(Build.ArtifactStagingDirectory)/nuget'
+      buildProperties: 'NuspecProperties=version=$(packageVersion)'
+
+  # Publish the package only from master (not PR validation builds).
+  - task: DotNetCoreCLI@2
+    displayName: 'Push Comms NuGet to feed'
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    inputs:
+      command: 'push'
+      packagesToPush: '$(Build.ArtifactStagingDirectory)/nuget/*.nupkg'
+      nuGetFeedType: 'internal'
+      publishVstsFeed: 'myaitesting2026'
 
   - task: DotNetCoreCLI@2
     displayName: 'Publish CommsApp'
