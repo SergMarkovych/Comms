@@ -60,16 +60,40 @@ steps:
       buildProperties: 'NuspecProperties=version=$(packageVersion)'
 
   # Publish the package only from master (not PR validation builds).
-  - task: DotNetCoreCLI@2
-    displayName: 'Push Comms NuGet to feed'
+  # Push with a PAT (NUGET_PAT secret var) via Basic auth, not the build-service token: the
+  # build identity's feed grant didn't take, so authenticate explicitly. Basic (PAT as password)
+  # is what Azure Artifacts accepts for nuget push; --skip-duplicate makes re-runs idempotent.
+  - task: PowerShell@2
+    displayName: 'Push Comms NuGet to feed (PAT)'
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    env:
+      NUGET_PAT: $(NUGET_PAT)
     inputs:
-      command: 'push'
-      packagesToPush: '$(Build.ArtifactStagingDirectory)/nuget/*.nupkg'
-      nuGetFeedType: 'internal'
-      # Explicit feed GUID, not the bare name: org-scoped feed names resolve inconsistently
-      # from a project pipeline (the push target GUID varied per build). This is feed myaitesting2026.
-      publishVstsFeed: '0938557d-3600-4bf3-b46e-114f99258f7c'
+      targetType: 'inline'
+      script: |
+        $feed = "https://pkgs.dev.azure.com/sandbox-mydev/_packaging/myaitesting2026/nuget/v3/index.json"
+        $cfg = Join-Path $env:AGENT_TEMPDIRECTORY "nugetpush.config"
+        $lines = @(
+          '<?xml version="1.0" encoding="utf-8"?>',
+          '<configuration>',
+          '  <packageSources>',
+          ('    <add key="pushfeed" value="' + $feed + '" />'),
+          '  </packageSources>',
+          '  <packageSourceCredentials>',
+          '    <pushfeed>',
+          '      <add key="Username" value="pat" />',
+          ('      <add key="ClearTextPassword" value="' + $env:NUGET_PAT + '" />'),
+          '    </pushfeed>',
+          '  </packageSourceCredentials>',
+          '</configuration>'
+        )
+        Set-Content -Path $cfg -Value $lines -Encoding UTF8
+        $pkg = Get-ChildItem "$(Build.ArtifactStagingDirectory)/nuget" -Filter *.nupkg | Select-Object -First 1
+        Write-Host "Pushing $($pkg.Name) to myaitesting2026..."
+        dotnet nuget push $pkg.FullName --source pushfeed --api-key az --configfile $cfg --skip-duplicate
+        $code = $LASTEXITCODE
+        [System.IO.File]::Delete($cfg)
+        exit $code
 
   - task: DotNetCoreCLI@2
     displayName: 'Publish CommsApp'
