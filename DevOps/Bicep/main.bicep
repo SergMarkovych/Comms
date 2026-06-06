@@ -1,55 +1,81 @@
-// Bicep template for CommsApp — Storage, Key Vault, Managed Identity, Azure Files mount.
-// Linux App Service chosen over Windows: WAL-mode SQLite over SMB is safe on Linux
-// (POSIX advisory locks) but unreliable on Windows App Service (NTFS-over-SMB semantics).
-// Owner must enable WAL mode in app code (see DEPLOY.md) — no app-code change is in this file.
-
-@description('Name of the App Service hosting CommsApp.')
-param appServiceName string = 'comms-app'
+// Bicep template for CommsApp — Container Apps deployment.
+// Migrated from Linux App Service (ADR-0005).
+// User-assigned managed identity used throughout to avoid first-revision bootstrap failure
+// with system-assigned identity (role assignment cannot precede the identity).
 
 @description('Azure region.')
 param location string = resourceGroup().location
 
-@description('Name of the App Service Plan.')
-param appServicePlanName string = 'comms-plan'
+@description('Name of the user-assigned managed identity.')
+param uamiName string = 'comms-prod-id'
 
-@description('SKU name for the App Service Plan (e.g. B1, B2, P1v3).')
-param appServicePlanSku string = 'B1'
+@description('Azure Container Registry name (3-50 lowercase alphanumeric, globally unique).')
+param acrName string = 'commsprodacr'
+
+@description('Log Analytics workspace name.')
+param logAnalyticsName string = 'comms-prod-logs'
 
 @description('Application Insights resource name.')
-param appInsightsName string = 'comms-appi'
+param appInsightsName string = 'comms-prod-appi'
 
 @description('Storage Account name (3-24 lowercase alphanumeric, globally unique).')
-param storageAccountName string = 'commsstore'
+param storageAccountName string = 'commsprodstore'
 
 @description('Azure Files share name for the SQLite database file.')
 param fileShareName string = 'comms-data'
 
 @description('Key Vault name (3-24 alphanumeric and hyphens, globally unique).')
-param keyVaultName string = 'comms-kv'
+param keyVaultName string = 'comms-prod-kv'
 
-@description('Path inside the container where the Azure Files share is mounted.')
-param dbMountPath string = '/mnt/comms-data'
+@description('Container Apps Environment name.')
+param containerAppsEnvName string = 'comms-prod-env'
 
-@description('SQLite database filename on the mounted share.')
-param dbFileName string = 'comms-pending.db'
+@description('Container App name.')
+param containerAppName string = 'comms-prod-app'
+
+@description('Container image tag to deploy.')
+param imageTag string = 'v1.1.0'
 
 // ---------------------------------------------------------------------------
-// App Service Plan — Linux (reserved: true required for Linux)
+// User-assigned managed identity
+// Created before the Container App so role assignments can target its principalId
+// without any bootstrap cycle.
 // ---------------------------------------------------------------------------
-resource appServicePlan 'Microsoft.Web/serverfarms@2023-01-01' = {
-  name: appServicePlanName
+resource uami 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: uamiName
+  location: location
+}
+
+// ---------------------------------------------------------------------------
+// Azure Container Registry — admin user disabled; pull via UAMI + AcrPull role.
+// ---------------------------------------------------------------------------
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: acrName
   location: location
   sku: {
-    name: appServicePlanSku
+    name: 'Basic'
   }
-  kind: 'linux'
   properties: {
-    reserved: true
+    adminUserEnabled: false
   }
 }
 
 // ---------------------------------------------------------------------------
-// Application Insights
+// Log Analytics workspace
+// ---------------------------------------------------------------------------
+resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
+  name: logAnalyticsName
+  location: location
+  properties: {
+    sku: {
+      name: 'PerGB2018'
+    }
+    retentionInDays: 30
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Application Insights — workspace-based
 // ---------------------------------------------------------------------------
 resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
   name: appInsightsName
@@ -57,6 +83,7 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
   kind: 'web'
   properties: {
     Application_Type: 'web'
+    WorkspaceResourceId: logAnalytics.id
   }
 }
 
@@ -92,71 +119,8 @@ resource fileShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-0
 }
 
 // ---------------------------------------------------------------------------
-// App Service — Linux, system-assigned managed identity
-// ---------------------------------------------------------------------------
-resource appService 'Microsoft.Web/sites@2023-01-01' = {
-  name: appServiceName
-  location: location
-  kind: 'app,linux'
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    serverFarmId: appServicePlan.id
-    httpsOnly: true
-    siteConfig: {
-      linuxFxVersion: 'DOTNETCORE|10.0'
-      appSettings: [
-        {
-          name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
-          value: appInsights.properties.ConnectionString
-        }
-        {
-          name: 'ASPNETCORE_ENVIRONMENT'
-          value: 'Production'
-        }
-        // SQLite Data Source points to the Azure Files mount path.
-        // WAL mode must be enabled in app code (pragma journal_mode=WAL on first open).
-        {
-          name: 'ConnectionStrings__Default'
-          value: 'Data Source=${dbMountPath}/${dbFileName};Mode=ReadWriteCreate'
-        }
-        // Secrets injected as Key Vault references — owner must set secret values post-provision.
-        {
-          name: 'Comms__SigningKey'
-          value: '@Microsoft.KeyVault(SecretUri=https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/Comms--SigningKey/)'
-        }
-        {
-          name: 'Comms__Channels__telegram__Settings__BotToken'
-          value: '@Microsoft.KeyVault(SecretUri=https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/Telegram--BotToken/)'
-        }
-        {
-          name: 'Comms__ApiKey'
-          value: '@Microsoft.KeyVault(SecretUri=https://${keyVaultName}${environment().suffixes.keyvaultDns}/secrets/Comms--ApiKey/)'
-        }
-      ]
-    }
-  }
-}
-
-// Azure Files mount — wired via azureStorageAccounts config resource.
-// The storage account key is read at provision time; the mount appears at dbMountPath.
-resource appServiceStorageConfig 'Microsoft.Web/sites/config@2023-01-01' = {
-  parent: appService
-  name: 'azurestorageaccounts'
-  properties: {
-    commsdata: {
-      type: 'AzureFiles'
-      shareName: fileShareName
-      mountPath: dbMountPath
-      accountName: storageAccount.name
-      accessKey: storageAccount.listKeys().keys[0].value
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Key Vault
+// Key Vault — RBAC-authorised; soft-delete 7 days.
+// Secret slots seeded with placeholder; owner sets real values post-provision.
 // ---------------------------------------------------------------------------
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: keyVaultName
@@ -176,7 +140,6 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   }
 }
 
-// Secret slots — values intentionally empty. Owner sets them post-provision via az keyvault secret set.
 resource secretSigningKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: keyVault
   name: 'Comms--SigningKey'
@@ -205,17 +168,183 @@ resource secretApiKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
 }
 
 // ---------------------------------------------------------------------------
-// RBAC: grant App Service managed identity Key Vault Secrets User role
-// Built-in role: Key Vault Secrets User = 4633458b-17de-408a-b874-0445c86b69e6
+// Container Apps Environment — Log Analytics backend
 // ---------------------------------------------------------------------------
+resource containerAppsEnv 'Microsoft.App/managedEnvironments@2023-11-02-preview' = {
+  name: containerAppsEnvName
+  location: location
+  properties: {
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: logAnalytics.properties.customerId
+        sharedKey: logAnalytics.listKeys().primarySharedKey
+      }
+    }
+    zoneRedundant: false
+  }
+}
+
+// Environment-level Azure Files storage binding
+resource envStorage 'Microsoft.App/managedEnvironments/storages@2023-11-02-preview' = {
+  parent: containerAppsEnv
+  name: 'commsdata'
+  properties: {
+    azureFile: {
+      accountName: storageAccount.name
+      accountKey: storageAccount.listKeys().keys[0].value
+      shareName: fileShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Container App
+// ---------------------------------------------------------------------------
+resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
+  name: containerAppName
+  location: location
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${uami.id}': {}
+    }
+  }
+  properties: {
+    environmentId: containerAppsEnv.id
+    configuration: {
+      ingress: {
+        external: true
+        targetPort: 8080
+        transport: 'auto'
+        allowInsecure: false
+      }
+      registries: [
+        {
+          server: acr.properties.loginServer
+          identity: uami.id
+        }
+      ]
+      secrets: [
+        {
+          name: 'comms-signing-key'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/Comms--SigningKey'
+          identity: uami.id
+        }
+        {
+          name: 'telegram-bot-token'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/Telegram--BotToken'
+          identity: uami.id
+        }
+        {
+          name: 'comms-api-key'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/Comms--ApiKey'
+          identity: uami.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'commsapp'
+          image: '${acr.properties.loginServer}/commsapp:${imageTag}'
+          resources: {
+            cpu: json('0.5')
+            memory: '1Gi'
+          }
+          env: [
+            {
+              name: 'ASPNETCORE_ENVIRONMENT'
+              value: 'Production'
+            }
+            {
+              name: 'ASPNETCORE_URLS'
+              value: 'http://+:8080'
+            }
+            {
+              name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
+              value: appInsights.properties.ConnectionString
+            }
+            {
+              name: 'ConnectionStrings__Default'
+              value: 'Data Source=/mnt/comms-data/comms-pending.db;Mode=ReadWriteCreate'
+            }
+            {
+              name: 'Comms__SigningKey'
+              secretRef: 'comms-signing-key'
+            }
+            {
+              name: 'Comms__Channels__telegram__Settings__BotToken'
+              secretRef: 'telegram-bot-token'
+            }
+            {
+              name: 'Comms__ApiKey'
+              secretRef: 'comms-api-key'
+            }
+          ]
+          volumeMounts: [
+            {
+              volumeName: 'commsdata'
+              mountPath: '/mnt/comms-data'
+            }
+          ]
+          probes: [
+            {
+              type: 'Liveness'
+              httpGet: {
+                path: '/health'
+                port: 8080
+              }
+            }
+            {
+              type: 'Readiness'
+              httpGet: {
+                path: '/health'
+                port: 8080
+              }
+            }
+          ]
+        }
+      ]
+      volumes: [
+        {
+          name: 'commsdata'
+          storageType: 'AzureFile'
+          storageName: 'commsdata'
+        }
+      ]
+      scale: {
+        minReplicas: 1
+        maxReplicas: 1
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Role assignments scoped to UAMI principalId
+// AcrPull — allows the UAMI to pull images from the registry
+// ---------------------------------------------------------------------------
+var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 var kvSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 
-resource kvRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource acrPullRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: acr
+  name: guid(acr.id, uami.id, acrPullRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', acrPullRoleId)
+    principalId: uami.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource kvSecretsUserRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: keyVault
-  name: guid(keyVault.id, appService.id, kvSecretsUserRoleId)
+  name: guid(keyVault.id, uami.id, kvSecretsUserRoleId)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', kvSecretsUserRoleId)
-    principalId: appService.identity.principalId
+    principalId: uami.properties.principalId
     principalType: 'ServicePrincipal'
   }
 }
@@ -223,8 +352,8 @@ resource kvRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' =
 // ---------------------------------------------------------------------------
 // Outputs
 // ---------------------------------------------------------------------------
-output appServiceHostName string = appService.properties.defaultHostName
-output appServicePrincipalId string = appService.identity.principalId
+output containerAppFqdn string = containerApp.properties.configuration.ingress.fqdn
+output acrLoginServer string = acr.properties.loginServer
 output keyVaultUri string = keyVault.properties.vaultUri
-output storageAccountName string = storageAccount.name
-output dbMountPath string = dbMountPath
+output uamiClientId string = uami.properties.clientId
+output uamiPrincipalId string = uami.properties.principalId

@@ -2,15 +2,16 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
   "contentVersion": "1.0.0.0",
   "parameters": {
-    "appServiceName":     { "value": "comms-prod-app" },
-    "appServicePlanName": { "value": "comms-prod-plan" },
-    "appServicePlanSku":  { "value": "B1" },
-    "appInsightsName":    { "value": "comms-prod-appi" },
-    "storageAccountName": { "value": "commsprodstore" },
-    "fileShareName":      { "value": "comms-data" },
-    "keyVaultName":       { "value": "comms-prod-kv" },
-    "dbMountPath":        { "value": "/mnt/comms-data" },
-    "dbFileName":         { "value": "comms-pending.db" },
-    "location":           { "value": "eastus" }
+    "location":            { "value": "eastus" },
+    "uamiName":            { "value": "comms-prod-id" },
+    "acrName":             { "value": "commsprodacr" },
+    "logAnalyticsName":    { "value": "comms-prod-logs" },
+    "appInsightsName":     { "value": "comms-prod-appi" },
+    "storageAccountName":  { "value": "commsprodstore" },
+    "fileShareName":       { "value": "comms-data" },
+    "keyVaultName":        { "value": "comms-prod-kv" },
+    "containerAppsEnvName": { "value": "comms-prod-env" },
+    "containerAppName":    { "value": "comms-prod-app" },
+    "imageTag":            { "value": "v1.1.0" }
   }
 }

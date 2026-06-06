@@ -2,15 +2,16 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
   "contentVersion": "1.0.0.0",
   "parameters": {
-    "appServiceName":     { "value": "comms-dev-app" },
-    "appServicePlanName": { "value": "comms-dev-plan" },
-    "appServicePlanSku":  { "value": "B1" },
-    "appInsightsName":    { "value": "comms-dev-appi" },
-    "storageAccountName": { "value": "commsdevstore" },
-    "fileShareName":      { "value": "comms-data" },
-    "keyVaultName":       { "value": "comms-dev-kv" },
-    "dbMountPath":        { "value": "/mnt/comms-data" },
-    "dbFileName":         { "value": "comms-pending.db" },
-    "location":           { "value": "eastus" }
+    "location":            { "value": "eastus" },
+    "uamiName":            { "value": "comms-dev-id" },
+    "acrName":             { "value": "commsdevacr" },
+    "logAnalyticsName":    { "value": "comms-dev-logs" },
+    "appInsightsName":     { "value": "comms-dev-appi" },
+    "storageAccountName":  { "value": "commsdevstore" },
+    "fileShareName":       { "value": "comms-data" },
+    "keyVaultName":        { "value": "comms-dev-kv" },
+    "containerAppsEnvName": { "value": "comms-dev-env" },
+    "containerAppName":    { "value": "comms-dev-app" },
+    "imageTag":            { "value": "latest" }
   }
 }
