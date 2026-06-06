@@ -142,16 +142,28 @@ az keyvault secret set \
   --vault-name comms-prod-kv \
   --name Comms--ApiKey \
   --value "<your-comms-api-key>"
+
+az keyvault secret set \
+  --vault-name comms-prod-kv \
+  --name Telegram--WebhookSecretToken \
+  --value "<a-strong-random-token — the only authenticator on the public webhook endpoint>"
 ```
 
 Secret name mapping — double-dash (`--`) in KV maps to double-underscore (`__`) in
 ASP.NET Core config:
 
-| Key Vault secret name   | App env-var / config key                          |
-|-------------------------|---------------------------------------------------|
-| `Comms--SigningKey`     | `Comms__SigningKey`                               |
-| `Telegram--BotToken`   | `Comms__Channels__telegram__Settings__BotToken`   |
-| `Comms--ApiKey`         | `Comms__ApiKey`                                   |
+| Key Vault secret name          | App env-var / config key                                  |
+|--------------------------------|-----------------------------------------------------------|
+| `Comms--SigningKey`            | `Comms__SigningKey`                                       |
+| `Telegram--BotToken`          | `Comms__Channels__telegram__Settings__BotToken`           |
+| `Comms--ApiKey`                | `Comms__ApiKey`                                           |
+| `Telegram--WebhookSecretToken` | `Comms__Channels__telegram__Settings__WebhookSecretToken` |
+
+Two further telegram-channel values are **non-secret deployment params** in
+`parameters.prod.json` (not KV secrets) — `telegramChatId` (approver chat id) and
+`telegramWebhookUrl` (set after the FQDN is known). See step 9. Without all four of
+ChatId / BotToken / WebhookUrl / WebhookSecretToken the channel silently fails to
+register and the webhook returns 401.
 
 After setting secrets, restart the Container App to pick them up:
 ```
@@ -186,32 +198,38 @@ az containerapp show \
 
 ---
 
-## 9. Set the Telegram webhook
+## 9. Complete the Telegram channel config — the app self-registers the webhook
 
-The webhook route is `/webhook/telegram/{channelId}`. The channel id matches the
-key used in Comms channel config (typically `telegram`):
+The app registers its own Telegram webhook on startup (`TelegramWebhookRegistrar`
+calls `SetWebhook` from config) — you do **NOT** call `setWebhook` by hand. The
+webhook secret token was set in step 7 (`Telegram--WebhookSecretToken`). Now set the
+two non-secret params in `parameters.prod.json`:
 
+1. **`telegramChatId`** — the approver's Telegram chat id (replace
+   `REPLACE_WITH_APPROVER_CHAT_ID`).
+2. **`telegramWebhookUrl`** — now that step 8 gave you the FQDN, set it to
+   `https://<fqdn>/webhook/telegram/telegram` (replace
+   `REPLACE_AFTER_FIRST_DEPLOY_WITH_FQDN`).
+
+Redeploy so the new env values reach the revision — the app re-registers the webhook
+on the next start:
 ```
-https://<fqdn>/webhook/telegram/telegram
+az deployment group create \
+  --resource-group comms-prod-rg \
+  --template-file DevOps/Bicep/main.bicep \
+  --parameters @DevOps/Bicep/parameters.prod.json \
+  --name comms-prod-deploy-$(date +%Y%m%d%H%M%S)
 ```
 
-Register the webhook with Telegram (replace `<BOT_TOKEN>` with the real token):
-```
-curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "https://<fqdn>/webhook/telegram/telegram",
-    "secret_token": "<webhook-secret-token>"
-  }'
-```
+The route is `/webhook/telegram/{channelId}`; `channelId` = `telegram` (the channel
+key in prod config), so the registered URL is `https://<fqdn>/webhook/telegram/telegram`.
 
-The `secret_token` value must match `Comms:Channels:telegram:Settings:WebhookSecretToken`
-in the app configuration (set in appsettings or as an additional KV secret).
-
-Verify registration:
+**Optional verification** (the app already did the registration):
 ```
 curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 ```
+Do **not** manually `setWebhook` — it races the app's own registration and can desync
+the secret token, breaking the 401 check on the public endpoint.
 
 ---
 

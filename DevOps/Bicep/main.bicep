@@ -36,6 +36,12 @@ param containerAppName string = 'comms-prod-app'
 @description('Container image tag to deploy.')
 param imageTag string = 'v1.1.0'
 
+@description('Telegram approver chat id. Owner-supplied — the telegram channel will NOT register without it (TelegramChannelOptions.TryFromChannel requires ChatId).')
+param telegramChatId string = ''
+
+@description('Public Telegram webhook URL. Set to https://<containerAppFqdn>/webhook/telegram/telegram AFTER the first deploy reveals the FQDN, then redeploy. Empty on the first pass is expected.')
+param telegramWebhookUrl string = ''
+
 // ---------------------------------------------------------------------------
 // User-assigned managed identity
 // Created before the Container App so role assignments can target its principalId
@@ -167,6 +173,15 @@ resource secretApiKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   }
 }
 
+resource secretWebhookSecretToken 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'Telegram--WebhookSecretToken'
+  properties: {
+    value: 'REPLACE_AFTER_PROVISION'
+    contentType: 'text/plain'
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Container Apps Environment — Log Analytics backend
 // ---------------------------------------------------------------------------
@@ -242,6 +257,11 @@ resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
           keyVaultUrl: '${keyVault.properties.vaultUri}secrets/Comms--ApiKey'
           identity: uami.id
         }
+        {
+          name: 'telegram-webhook-secret-token'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/Telegram--WebhookSecretToken'
+          identity: uami.id
+        }
       ]
     }
     template: {
@@ -281,6 +301,18 @@ resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
             {
               name: 'Comms__ApiKey'
               secretRef: 'comms-api-key'
+            }
+            {
+              name: 'Comms__Channels__telegram__Settings__ChatId'
+              value: telegramChatId
+            }
+            {
+              name: 'Comms__Channels__telegram__Settings__WebhookUrl'
+              value: telegramWebhookUrl
+            }
+            {
+              name: 'Comms__Channels__telegram__Settings__WebhookSecretToken'
+              secretRef: 'telegram-webhook-secret-token'
             }
           ]
           volumeMounts: [
