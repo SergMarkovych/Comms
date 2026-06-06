@@ -86,6 +86,50 @@ namespace Comms.Tests.Channels.Telegram
                 "Webhook config must yield only the webhook registrar.");
         }
 
+        [TestMethod]
+        public void IncompleteWebhookChannel_IsDropped_AndWarnsAtStartup()
+        {
+            // Missing WebhookSecretToken — exactly the prod-config gap that shipped silently (AB#327).
+            // The channel must NOT register a consumer, and the drop must be made visible via the warner.
+            var services = BuildChannels(new Dictionary<string, string>
+            {
+                ["Comms:DefaultChannel"] = "telegram",
+                ["Comms:SigningKey"] = "secret",
+                ["Comms:Channels:telegram:Mode"] = "Webhook",
+                ["Comms:Channels:telegram:Settings:BotToken"] = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+                ["Comms:Channels:telegram:Settings:ChatId"] = "1",
+                ["Comms:Channels:telegram:Settings:WebhookUrl"] = "https://example.test/webhook/telegram/telegram",
+                // WebhookSecretToken intentionally omitted.
+            });
+
+            var hosted = ResolveHostedServices(services);
+
+            Assert.IsFalse(hosted.OfType<TelegramWebhookRegistrar>().Any(),
+                "An incomplete webhook channel must NOT register a webhook registrar.");
+            Assert.IsTrue(hosted.OfType<DroppedTelegramChannelWarner>().Any(),
+                "A dropped channel must register the startup warner so the failure is visible, not silent.");
+        }
+
+        [TestMethod]
+        public void CompleteWebhookChannel_RegistersNoDroppedWarner()
+        {
+            var services = BuildChannels(new Dictionary<string, string>
+            {
+                ["Comms:DefaultChannel"] = "telegram",
+                ["Comms:SigningKey"] = "secret",
+                ["Comms:Channels:telegram:Mode"] = "Webhook",
+                ["Comms:Channels:telegram:Settings:BotToken"] = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+                ["Comms:Channels:telegram:Settings:ChatId"] = "1",
+                ["Comms:Channels:telegram:Settings:WebhookUrl"] = "https://example.test/webhook/telegram/telegram",
+                ["Comms:Channels:telegram:Settings:WebhookSecretToken"] = "s3cr3t",
+            });
+
+            var hosted = ResolveHostedServices(services);
+
+            Assert.IsFalse(hosted.OfType<DroppedTelegramChannelWarner>().Any(),
+                "A complete channel must not trigger the dropped-channel warner.");
+        }
+
         private static IServiceCollection BuildChannels(Dictionary<string, string> config)
         {
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(config).Build();
