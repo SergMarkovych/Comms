@@ -1,4 +1,4 @@
-# Azure Pipelines release for CommsApp.
+# Azure Pipelines release for CommsApp — Container Apps deployment.
 # Owner: fill in the pipeline variables/parameters marked with <angle-brackets> before first run.
 
 parameters:
@@ -10,7 +10,7 @@ parameters:
       - prod
 
   # Azure DevOps service connection with Contributor + User Access Administrator
-  # on the target resource group (needed for RBAC role assignment in Bicep).
+  # on the target resource group (needed for RBAC role assignments in Bicep).
   # Create in: Project Settings > Service connections > New > Azure Resource Manager.
   - name: azureServiceConnection
     type: string
@@ -25,6 +25,16 @@ parameters:
   - name: location
     type: string
     default: 'East US'
+
+  # ACR name — must match the acrName parameter in the parameters file.
+  - name: acrName
+    type: string
+    default: 'commsprodacr'
+
+  # Image tag to build, push, and deploy.
+  - name: imageTag
+    type: string
+    default: 'latest'
 
 stages:
   - stage: Deploy_${{ parameters.environment }}
@@ -41,6 +51,9 @@ stages:
                 - download: current
                   artifact: drop
 
+                # Step 1: Deploy Bicep infra (creates/converges all resources including
+                # the Container App resource itself). The first revision may report a
+                # pull error if the image has not yet been pushed — resolved by step 2.
                 - task: AzureResourceManagerTemplateDeployment@3
                   displayName: 'Deploy Bicep — infra'
                   inputs:
@@ -53,13 +66,36 @@ stages:
                     templateLocation: 'Linked artifact'
                     csmFile: '$(Pipeline.Workspace)/drop/DevOps/Bicep/main.bicep'
                     csmParametersFile: '$(Pipeline.Workspace)/drop/DevOps/Bicep/parameters.${{ parameters.environment }}.json'
+                    overrideParameters: '-imageTag ${{ parameters.imageTag }}'
                     deploymentMode: 'Incremental'
 
-                - task: AzureWebApp@1
-                  displayName: 'Deploy CommsApp zip'
+                # Step 2: Build and push the image to ACR using az acr build (cloud-side,
+                # no local Docker daemon required). The Dockerfile context is the repo root.
+                - task: AzureCLI@2
+                  displayName: 'Build and push image — az acr build'
                   inputs:
                     azureSubscription: ${{ parameters.azureServiceConnection }}
-                    appType: 'webAppLinux'
-                    appName: 'comms-${{ parameters.environment }}-app'
-                    package: '$(Pipeline.Workspace)/drop/CommsApp.zip'
-                    runtimeStack: 'DOTNETCORE|10.0'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    workingDirectory: '$(Pipeline.Workspace)/drop'
+                    inlineScript: |
+                      az acr build \
+                        --registry ${{ parameters.acrName }} \
+                        --image commsapp:${{ parameters.imageTag }} \
+                        --file CommsApp/Dockerfile \
+                        .
+
+                # Step 3: Update the Container App to the new image tag.
+                # A Bicep re-deploy (step 1 with new imageTag) is the canonical path,
+                # but the update command converges faster when only the image changes.
+                - task: AzureCLI@2
+                  displayName: 'Update Container App image'
+                  inputs:
+                    azureSubscription: ${{ parameters.azureServiceConnection }}
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      az containerapp update \
+                        --name comms-${{ parameters.environment }}-app \
+                        --resource-group comms-${{ parameters.environment }}-rg \
+                        --image ${{ parameters.acrName }}.azurecr.io/commsapp:${{ parameters.imageTag }}

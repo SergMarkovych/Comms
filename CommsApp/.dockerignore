@@ -1,0 +1,14 @@
+**/.git
+**/.gitignore
+**/.vs
+**/.vscode
+**/bin
+**/obj
+**/out
+**/*.user
+**/*.suo
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/.env
+**/Thumbs.db
+**/desktop.ini
