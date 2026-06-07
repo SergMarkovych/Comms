@@ -25,21 +25,18 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
-        public async Task Enqueue_ThenPoll_ReturnsAcceptedThenOkWithMessage()
+        public async Task EnqueuedMessage_IsDeliveredByPoll_With200AndBody()
         {
-            // Retrieve
+            // Retrieve: enqueue in-process via the store — the only inbound producer in production is
+            // the owner-ChatId-gated Telegram receiver (there is no HTTP enqueue action; AB#452).
             var message = new InboundMessage { RunId = "run-1", Kind = InboundKind.Goal, Text = "go" };
 
             // Capture
-            var enqueued = await _controller.Enqueue(message, CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(message, CancellationToken.None).ConfigureAwait(false);
 
             // Action
             var polled = await _controller.Poll(after: null, wait: 0, CancellationToken.None)
                 .ConfigureAwait(false);
-
-            // Assert: POST -> 202 Accepted with a non-empty id
-            var accepted = enqueued as AcceptedResult;
-            Assert.IsNotNull(accepted, $"Enqueue should return 202; got {enqueued.GetType().Name}.");
 
             // Assert: GET -> 200 with the message
             var ok = polled as OkObjectResult;
@@ -61,20 +58,6 @@ namespace Comms.Tests.Inbox
             // Assert
             Assert.IsInstanceOfType<NoContentResult>(polled,
                 $"Empty inbox poll should map to 204; got {polled.GetType().Name}.");
-        }
-
-        [TestMethod]
-        public async Task Enqueue_MissingRunId_ReturnsBadRequest()
-        {
-            // Retrieve: a message with no runId
-            var message = new InboundMessage { RunId = "  ", Kind = InboundKind.Goal, Text = "go" };
-
-            // Action
-            var enqueued = await _controller.Enqueue(message, CancellationToken.None).ConfigureAwait(false);
-
-            // Assert
-            Assert.IsInstanceOfType<BadRequestResult>(enqueued,
-                $"Missing runId should map to 400; got {enqueued.GetType().Name}.");
         }
 
         [TestMethod]
