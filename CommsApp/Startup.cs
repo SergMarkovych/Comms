@@ -55,6 +55,8 @@ namespace CommsApp
 
             services.AddPendingRequestStore(Configuration);
 
+            services.AddInboxStore();
+
             services.AddApprovalEngine();
 
             services.AddTelegramChannels(Configuration);
