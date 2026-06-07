@@ -1,5 +1,6 @@
 using Comms.App.Abstractions;
 using Comms.App.Channels.Telegram;
+using Comms.App.Data.Inbox;
 using Comms.App.Services;
 using Comms.Models;
 using Comms.Types.Configurations;
@@ -32,7 +33,7 @@ namespace Comms.Tests.Channels.Telegram
             var update = CallbackUpdate("cb-1", TelegramCallbackData.Encode(YesNo.Confirm, token));
 
             // Capture
-            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None).ConfigureAwait(false);
 
             // Action / Assert
             Assert.AreEqual(1, engine.CompleteCallCount, "Confirm callback should drive exactly one completion.");
@@ -54,7 +55,7 @@ namespace Comms.Tests.Channels.Telegram
             var token = tokenService.Mint(Guid.NewGuid());
             var update = CallbackUpdate("cb-2", TelegramCallbackData.Encode(YesNo.Deny, token));
 
-            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(1, engine.CompleteCallCount, "Deny callback should drive exactly one completion.");
             Assert.AreEqual(YesNo.Deny.Id, engine.LastOption.Id, "Deny action should map to the Deny option.");
@@ -72,7 +73,7 @@ namespace Comms.Tests.Channels.Telegram
 
             var update = CallbackUpdate("cb-3", "not-a-valid-payload");
 
-            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(0, engine.CompleteCallCount, "Unparseable callback_data must not resume any request.");
 
@@ -92,7 +93,7 @@ namespace Comms.Tests.Channels.Telegram
             var tampered = (token[0] == 'A' ? 'B' : 'A') + token[1..];
             var update = CallbackUpdate("cb-4", TelegramCallbackData.ConfirmAction + ":" + tampered);
 
-            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(0, engine.CompleteCallCount, "A tampered token must be rejected before any completion.");
 
@@ -109,7 +110,7 @@ namespace Comms.Tests.Channels.Telegram
 
             var update = new Update { Message = new Message() };
 
-            await processor.ProcessUpdateAsync(update, client, CancellationToken.None).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(0, engine.CompleteCallCount, "A non-callback update must not complete any request.");
             Assert.IsTrue(client.Requests.IsEmpty, "A non-callback update has no callback query to answer.");
@@ -120,6 +121,7 @@ namespace Comms.Tests.Channels.Telegram
             new(
                 engine,
                 tokenService,
+                new InMemoryInboxStore(TimeProvider.System),
                 NullLogger<TelegramUpdateProcessor>.Instance);
 
         private static ICorrelationTokenService NewTokenService() =>

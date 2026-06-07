@@ -1,3 +1,4 @@
+using System.Globalization;
 using Comms.App.Abstractions;
 using Comms.App.Engine;
 using Comms.Models;
@@ -10,11 +11,19 @@ namespace Comms.App.Channels.Telegram
     public sealed class TelegramUpdateProcessor(
         IApprovalEngine engine,
         ICorrelationTokenService tokenService,
+        IInboxStore inbox,
         ILogger<TelegramUpdateProcessor> logger) : ITelegramUpdateProcessor, IInboundReceiver
     {
-        public async Task ProcessUpdateAsync(Update update, ITelegramBotClient client, CancellationToken ct)
+        public async Task ProcessUpdateAsync(Update update, ITelegramBotClient client, string ownerChatId, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(client);
+
+            var message = update?.Message;
+            if (message != null)
+            {
+                await HandleOwnerMessageAsync(message, ownerChatId, ct).ConfigureAwait(false);
+                return;
+            }
 
             var callback = update?.CallbackQuery;
             if (callback == null)
@@ -57,6 +66,67 @@ namespace Comms.App.Channels.Telegram
 
             // Always answer within 10s so the button stops spinning and the human sees a confirmation.
             await client.AnswerCallbackQuery(callback.Id, text: toast, cancellationToken: ct).ConfigureAwait(false);
+        }
+
+        // The inbound owner->AQueen path (ADR-0007). ChatId-only authz is the load-bearing control:
+        // a message is enqueued ONLY when its chat id equals the channel's configured owner chat id.
+        // Identity is taken from the Telegram-attested chat id, never from the message text.
+        private async Task HandleOwnerMessageAsync(Message message, string ownerChatId, CancellationToken ct)
+        {
+            if (!IsFromOwner(message, ownerChatId))
+            {
+                // A non-owner (or unparseable owner config) message is dropped before any parsing or
+                // enqueue. Log the rejected chat id only — never the text, which is untrusted.
+                logger.LogWarning(
+                    "Rejected Telegram message from non-owner chat {ChatId}.", message.Chat?.Id);
+                return;
+            }
+
+            if (!TelegramMessageParser.TryParse(message.Text, out var kind, out var text))
+            {
+                logger.LogDebug("Ignored owner Telegram message with no recognized verb.");
+                return;
+            }
+
+            // One forum topic per run (ADR-0007): the thread id addresses the run the message replies
+            // to. Absent (a /goal opening a new run), mint a fresh run id. RunId stays a string.
+            var runId = message.MessageThreadId is { } threadId
+                ? threadId.ToString(CultureInfo.InvariantCulture)
+                : TelegramMessageParser.NewRunId();
+
+            await inbox.EnqueueAsync(
+                new InboundMessage
+                {
+                    RunId = runId,
+                    Kind = kind,
+                    Text = text,
+                },
+                ct).ConfigureAwait(false);
+
+            logger.LogInformation(
+                "Enqueued owner inbound {Kind} for run {RunId}.", kind, runId);
+        }
+
+        // Exact numeric compare against the configured owner chat id. Parsing both sides to long
+        // avoids string-format drift (e.g. leading zeros / whitespace) deciding identity, and a
+        // FixedTimeEquals on the canonical decimal text removes early-exit timing on the compare.
+        private static bool IsFromOwner(Message message, string ownerChatId)
+        {
+            if (message.Chat == null
+                || !long.TryParse(
+                    ownerChatId,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var ownerId))
+            {
+                return false;
+            }
+
+            var ownerText = ownerId.ToString(CultureInfo.InvariantCulture);
+            var senderText = message.Chat.Id.ToString(CultureInfo.InvariantCulture);
+            return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(ownerText),
+                System.Text.Encoding.UTF8.GetBytes(senderText));
         }
 
         public async Task<bool> HandleInboundAsync(string correlationToken, string selectedOptionId, CancellationToken ct)

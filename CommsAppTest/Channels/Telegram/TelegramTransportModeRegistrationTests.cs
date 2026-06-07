@@ -142,6 +142,11 @@ namespace Comms.Tests.Channels.Telegram
             services.AddSingleton<IApprovalEngine, NoopApprovalEngine>();
             services.AddSingleton<ICorrelationTokenService, NoopCorrelationTokenService>();
 
+            // The shared update processor now also enqueues owner messages, so the inbox store must
+            // be resolvable when the hosted-service factories construct it.
+            services.AddSingleton(TimeProvider.System);
+            services.AddInboxStore();
+
             services.AddTelegramChannels(configuration);
             return services;
         }

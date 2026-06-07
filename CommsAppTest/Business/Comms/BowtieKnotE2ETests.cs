@@ -1,6 +1,7 @@
 using Comms.App.Abstractions;
 using Comms.App.Business.Comms;
 using Comms.App.Channels.Telegram;
+using Comms.App.Data.Inbox;
 using Comms.App.Engine;
 using Comms.Models;
 using Comms.Tests.Channels.Telegram;
@@ -321,13 +322,14 @@ namespace Comms.Tests.Business.Comms
             };
 
             var client = new FakeTelegramBotClient();
-            return processor.ProcessUpdateAsync(update, client, CancellationToken.None);
+            return processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None);
         }
 
         private static TelegramUpdateProcessor NewProcessor(BowtieE2EHost host) =>
             new(
                 host.GetRequiredService<IApprovalEngine>(),
                 host.GetRequiredService<ICorrelationTokenService>(),
+                new InMemoryInboxStore(TimeProvider.System),
                 NullLogger<TelegramUpdateProcessor>.Instance);
 
         // Pulls the captured (request, token) the fake channel recorded for this ask, asserts the

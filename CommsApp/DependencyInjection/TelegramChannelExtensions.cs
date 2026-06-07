@@ -85,6 +85,7 @@ public static partial class ServicesExtensions
         services.AddSingleton<IHostedService>(sp => new TelegramInboundReceiver(
             sp.GetRequiredKeyedService<ITelegramBotClient>(options.ChannelId),
             sp.GetRequiredService<ITelegramUpdateProcessor>(),
+            sp.GetRequiredKeyedService<TelegramChannelOptions>(options.ChannelId),
             sp.GetRequiredService<ILogger<TelegramInboundReceiver>>()));
     }
 
