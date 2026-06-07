@@ -1,0 +1,125 @@
+using Comms.App.Abstractions;
+using Comms.App.Data.Inbox;
+using Comms.Models;
+using Comms.Tests.Store;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Comms.Tests.Inbox
+{
+    [TestClass]
+    public class InMemoryInboxStoreTests
+    {
+        private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(200);
+
+        private FixedTimeProvider _time;
+        private IInboxStore _store;
+
+        [TestInitialize]
+        public void Initialize()
+        {
+            _time = new FixedTimeProvider(new DateTimeOffset(2026, 6, 6, 12, 0, 0, TimeSpan.Zero));
+            _store = new InMemoryInboxStore(_time);
+        }
+
+        [TestMethod]
+        public async Task Enqueue_ThenPollFromStart_ReturnsTheMessage()
+        {
+            // Retrieve
+            var message = Goal("run-1", "ship the build");
+
+            // Capture
+            await _store.EnqueueAsync(message, CancellationToken.None).ConfigureAwait(false);
+
+            // Action
+            var result = await _store.PollAsync(afterCursor: null, ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            // Assert
+            Assert.AreEqual(1, result.Messages.Count, "A freshly enqueued message should be returned.");
+            Assert.AreEqual(message.Id, result.Messages[0].Id, "The polled message id should match.");
+            Assert.AreEqual("run-1", result.Messages[0].RunId, "RunId should round-trip.");
+            Assert.AreEqual(InboundKind.Goal, result.Messages[0].Kind, "Kind should round-trip.");
+            Assert.AreEqual("ship the build", result.Messages[0].Text, "Text should round-trip.");
+        }
+
+        [TestMethod]
+        public async Task Poll_AfterCursor_ReturnsOnlyNewerMessages()
+        {
+            // Retrieve / Capture
+            await _store.EnqueueAsync(Goal("run-1", "first"), CancellationToken.None).ConfigureAwait(false);
+            var firstPoll = await _store.PollAsync(null, ShortWait, CancellationToken.None).ConfigureAwait(false);
+
+            await _store.EnqueueAsync(Answer("run-1", "second"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(Control("run-1", "third"), CancellationToken.None).ConfigureAwait(false);
+
+            // Action: poll from the cursor returned by the first read
+            var result = await _store.PollAsync(firstPoll.NextCursor, ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            // Assert: only the two enqueued after the cursor, in order, not "first"
+            Assert.AreEqual(2, result.Messages.Count, "Only messages newer than the cursor should return.");
+            Assert.AreEqual("second", result.Messages[0].Text, "First newer message should be 'second'.");
+            Assert.AreEqual("third", result.Messages[1].Text, "Second newer message should be 'third'.");
+            CollectionAssert.DoesNotContain(
+                result.Messages.Select(m => m.Text).ToList(),
+                "first",
+                "The pre-cursor message must not be re-delivered.");
+        }
+
+        [TestMethod]
+        public async Task Poll_EmptyInbox_WithinWait_ReturnsEmptyAndPreservesCursor()
+        {
+            // Action: poll an empty inbox with a tiny (effectively zero) wait
+            var result = await _store.PollAsync(afterCursor: "0", TimeSpan.Zero, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            // Assert
+            Assert.AreEqual(0, result.Messages.Count, "Empty inbox should return no messages.");
+            Assert.AreEqual("0", result.NextCursor, "Cursor should be preserved when nothing is delivered.");
+        }
+
+        [TestMethod]
+        public async Task Poll_PreservesFifoOrdering_AcrossManyEnqueues()
+        {
+            // Capture: enqueue in a known order
+            var texts = new[] { "a", "b", "c", "d", "e" };
+            foreach (var text in texts)
+            {
+                await _store.EnqueueAsync(Goal("run-9", text), CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // Action: drain from the start
+            var result = await _store.PollAsync(null, ShortWait, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert: identical order, no gaps
+            CollectionAssert.AreEqual(
+                texts,
+                result.Messages.Select(m => m.Text).ToArray(),
+                "Messages should be delivered in FIFO enqueue order.");
+        }
+
+        [TestMethod]
+        public async Task Poll_ParkedThenEnqueue_WakesAndReturnsTheMessage()
+        {
+            // Action: start a poll against an empty inbox with real wait, then enqueue concurrently.
+            var pollTask = _store.PollAsync(afterCursor: "0", TimeSpan.FromSeconds(5), CancellationToken.None);
+
+            await _store.EnqueueAsync(Goal("run-1", "late arrival"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await pollTask.ConfigureAwait(false);
+
+            // Assert: the parked poll observed the message rather than timing out empty.
+            Assert.AreEqual(1, result.Messages.Count, "A message enqueued during the wait should wake the poll.");
+            Assert.AreEqual("late arrival", result.Messages[0].Text, "The awaited message should be delivered.");
+        }
+
+        private static InboundMessage Goal(string runId, string text) =>
+            new() { RunId = runId, Kind = InboundKind.Goal, Text = text };
+
+        private static InboundMessage Answer(string runId, string text) =>
+            new() { RunId = runId, Kind = InboundKind.Answer, Text = text };
+
+        private static InboundMessage Control(string runId, string text) =>
+            new() { RunId = runId, Kind = InboundKind.Control, Text = text };
+    }
+}
