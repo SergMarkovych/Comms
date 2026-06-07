@@ -2,6 +2,7 @@ using System.Text;
 using Comms.App.Abstractions;
 using Comms.App.Channels.Telegram;
 using Comms.App.Controllers;
+using Comms.App.Data.Inbox;
 using Comms.App.Services;
 using Comms.Models;
 using Comms.Types.Configurations;
@@ -109,7 +110,8 @@ namespace Comms.Tests.Channels.Telegram
                 webhookSecretToken: SecretToken);
 
             var processor = new TelegramUpdateProcessor(
-                engine, tokenService, NullLogger<TelegramUpdateProcessor>.Instance);
+                engine, tokenService, new InMemoryInboxStore(TimeProvider.System),
+                NullLogger<TelegramUpdateProcessor>.Instance);
 
             var services = new ServiceCollection();
             services.AddKeyedSingleton(ChannelId, options);
