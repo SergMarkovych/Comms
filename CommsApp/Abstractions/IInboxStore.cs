@@ -1,3 +1,4 @@
+using Comms.Dto;
 using Comms.Models;
 
 namespace Comms.App.Abstractions
@@ -15,13 +16,5 @@ namespace Comms.App.Abstractions
         // up to maxWait for the first arrival (mirrors the approval-answer wait in ApprovalEngine);
         // returns an empty list when the wait elapses with nothing new.
         Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct);
-    }
-
-    // Carries the messages plus the cursor the caller should pass as afterCursor on its next poll.
-    // NextCursor advances even past a filtered/empty window so callers never re-fetch.
-    public sealed record InboxPollResult
-    {
-        public required IReadOnlyList<InboundMessage> Messages { get; init; }
-        public required string NextCursor { get; init; }
     }
 }
