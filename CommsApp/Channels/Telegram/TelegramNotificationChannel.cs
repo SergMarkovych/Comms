@@ -25,7 +25,28 @@ namespace Comms.App.Channels.Telegram
 
             var keyboard = BuildKeyboard(request.Choices, correlationToken);
 
-            return client.SendMessage(_chatId, request.Question, replyMarkup: keyboard, cancellationToken: ct);
+            return client.SendMessage(_chatId, ComposeAskText(request), replyMarkup: keyboard, cancellationToken: ct);
+        }
+
+        internal static string ComposeAskText(ApprovalRequest request)
+        {
+            var marker = request.Severity switch
+            {
+                Severity.Critical => "\U0001F534",
+                Severity.Warning => "\U0001F7E1",
+                _ => "\U0001F7E2",
+            };
+
+            var hasAgent = !string.IsNullOrWhiteSpace(request.AgentId);
+            var hasTool = !string.IsNullOrWhiteSpace(request.Tool);
+            if (!hasAgent && !hasTool)
+            {
+                return $"{marker} {request.Question}";
+            }
+
+            var who = hasAgent && hasTool ? $"{request.AgentId}/{request.Tool}"
+                : (hasAgent ? request.AgentId : request.Tool);
+            return $"{marker} [{who}]\n{request.Question}";
         }
 
         private static InlineKeyboardMarkup BuildKeyboard(
