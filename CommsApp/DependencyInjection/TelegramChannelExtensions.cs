@@ -19,11 +19,15 @@ public static partial class ServicesExtensions
 
         var seenLongPollTokens = new HashSet<string>(StringComparer.Ordinal);
         var seenWebhookTokens = new HashSet<string>(StringComparer.Ordinal);
+        var droppedChannels = new List<string>();
 
         foreach (var (channelId, channelSettings) in settings.Channels)
         {
             if (!TelegramChannelOptions.TryFromChannel(channelId, channelSettings, out var options))
             {
+                // Configured but invalid — skip it, but record it so startup logs a warning
+                // instead of failing silently (see DroppedTelegramChannelWarner).
+                droppedChannels.Add(channelId);
                 continue;
             }
 
@@ -51,6 +55,13 @@ public static partial class ServicesExtensions
 
                     break;
             }
+        }
+
+        if (droppedChannels.Count > 0)
+        {
+            services.AddSingleton<IHostedService>(sp => new DroppedTelegramChannelWarner(
+                droppedChannels,
+                sp.GetRequiredService<ILogger<DroppedTelegramChannelWarner>>()));
         }
     }
 

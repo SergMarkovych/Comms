@@ -12,6 +12,8 @@
     "keyVaultName":        { "value": "comms-prod-kv" },
     "containerAppsEnvName": { "value": "comms-prod-env" },
     "containerAppName":    { "value": "comms-prod-app" },
-    "imageTag":            { "value": "v1.1.0" }
+    "imageTag":            { "value": "v1.1.0" },
+    "telegramChatId":      { "value": "REPLACE_WITH_APPROVER_CHAT_ID" },
+    "telegramWebhookUrl":  { "value": "REPLACE_AFTER_FIRST_DEPLOY_WITH_FQDN" }
   }
 }
