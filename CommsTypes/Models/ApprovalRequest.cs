@@ -8,5 +8,9 @@ namespace Comms.Models
         public string ChannelId { get; init; }
         public string PolicyName { get; init; }
         public Severity Severity { get; init; } = Severity.Info;
+
+        public string AgentId { get; init; }
+
+        public string Tool { get; init; }
     }
 }

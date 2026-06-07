@@ -61,7 +61,7 @@ namespace Comms.Tests.Channels.Telegram
             var buttons = keyboard.InlineKeyboard.SelectMany(row => row).ToList();
 
             // Assert
-            Assert.AreEqual("Approve deploy?", sent.Text, "Question text should be sent.");
+            Assert.AreEqual("\U0001F7E2 Approve deploy?", sent.Text, "Question text should be sent with the tier marker prefix (Info -> green).");
             Assert.AreEqual(ChatId, sent.ChatId.ToString(), "Ask should target the configured ChatId.");
             Assert.AreEqual(2, buttons.Count, "A yes/no request should render two buttons.");
 
@@ -84,6 +84,45 @@ namespace Comms.Tests.Channels.Telegram
             var deny = buttons.Single(b => b.CallbackData.StartsWith("d:", StringComparison.Ordinal));
             Assert.AreEqual(YesNo.Confirm.Label, confirm.Text, "Confirm button label should match the option.");
             Assert.AreEqual(YesNo.Deny.Label, deny.Text, "Deny button label should match the option.");
+        }
+
+        [TestMethod]
+        public void ComposeAskText_CriticalWithIdentity_PrependsRedMarkerAndAgentToolHeader()
+        {
+            var request = new ApprovalRequest
+            {
+                Question = "rm -rf /x",
+                Choices = YesNo.Choices,
+                Severity = Severity.Critical,
+                AgentId = "aqueen",
+                Tool = "EditFile",
+            };
+
+            Assert.AreEqual("\U0001F534 [aqueen/EditFile]\nrm -rf /x",
+                TelegramNotificationChannel.ComposeAskText(request));
+        }
+
+        [TestMethod]
+        public void ComposeAskText_InfoNoIdentity_PrependsGreenMarkerOnly()
+        {
+            var request = new ApprovalRequest { Question = "proceed?", Choices = YesNo.Choices };
+
+            Assert.AreEqual("\U0001F7E2 proceed?", TelegramNotificationChannel.ComposeAskText(request));
+        }
+
+        [TestMethod]
+        public void ComposeAskText_WarningAgentOnly_PrependsYellowMarkerAndAgentHeader()
+        {
+            var request = new ApprovalRequest
+            {
+                Question = "deploy?",
+                Choices = YesNo.Choices,
+                Severity = Severity.Warning,
+                AgentId = "claude-hook",
+            };
+
+            Assert.AreEqual("\U0001F7E1 [claude-hook]\ndeploy?",
+                TelegramNotificationChannel.ComposeAskText(request));
         }
 
         private static TelegramNotificationChannel NewChannel(FakeTelegramBotClient client) =>
