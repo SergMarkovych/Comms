@@ -1,6 +1,7 @@
 using Comms.App.Abstractions;
 using Comms.App.Controllers;
 using Comms.App.Data.Inbox;
+using Comms.Dto;
 using Comms.Models;
 using Comms.Tests.Store;
 using Microsoft.AspNetCore.Mvc;

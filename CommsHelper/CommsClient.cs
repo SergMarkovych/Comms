@@ -48,6 +48,41 @@ namespace Comms.Helper
             return await PollForAnswerAsync(created.RequestId, ct).ConfigureAwait(false);
         }
 
+        // Single long-poll of the inbox. The server blocks up to PollWaitSeconds and returns 200+envelope
+        // when messages are available, or 204 when the window elapses with nothing new. This method does NOT
+        // loop or back off: the consumer drives the loop, feeding the returned NextCursor back as after.
+        // On 204 the cursor is unknown to this call, so it echoes the caller's after as NextCursor so the
+        // next poll resumes from the same position.
+        public async Task<InboxPollResult> PollInboxAsync(string after, CancellationToken ct)
+        {
+            var requestUri = new Uri(
+                $"api/comms/inbox?after={Uri.EscapeDataString(after ?? string.Empty)}&wait={_options.PollWaitSeconds}",
+                UriKind.Relative);
+
+            using var response = await httpClient.GetAsync(requestUri, ct).ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                return new InboxPollResult
+                {
+                    Messages = [],
+                    NextCursor = after ?? string.Empty,
+                };
+            }
+
+            response.EnsureSuccessStatusCode();
+
+            var result = await response.Content
+                .ReadFromJsonAsync<InboxPollResult>(JsonOptions, ct)
+                .ConfigureAwait(false);
+
+            return result ?? new InboxPollResult
+            {
+                Messages = [],
+                NextCursor = after ?? string.Empty,
+            };
+        }
+
         // Long-poll loop: each GET blocks server-side up to PollWaitSeconds and returns 200+Answer
         // once the request resolves (answered, or timed-out by the server's sweeper) or 204 to re-poll.
         // The server persists the outcome, so a dropped connection or transient 5xx is recoverable by

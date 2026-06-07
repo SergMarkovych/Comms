@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Comms.App.Abstractions;
+using Comms.Dto;
 using Comms.Models;
 
 namespace Comms.App.Data.Inbox
