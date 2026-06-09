@@ -1,4 +1,5 @@
 using Comms.App.Data;
+using Comms.App.Data.Inbox;
 using Comms.App.Data.Requests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,21 @@ namespace CommsApp
                 if (pendingContext is not null && pendingContext.Database.IsSqlite())
                 {
                     pendingContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                }
+
+                // The durable inbox store (Sqlite/Shared) likewise has no migrations; create its
+                // schema on startup. The singleton store consumes IDbContextFactory<InboxContext>, so
+                // resolve the factory (null for InMemory) and create a one-off context here.
+                var inboxFactory = services.GetService<IDbContextFactory<InboxContext>>();
+                if (inboxFactory is not null)
+                {
+                    using var inboxContext = inboxFactory.CreateDbContext();
+                    inboxContext.Database.EnsureCreated();
+
+                    if (inboxContext.Database.IsSqlite())
+                    {
+                        inboxContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                    }
                 }
             }
 

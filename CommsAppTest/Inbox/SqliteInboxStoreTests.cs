@@ -1,0 +1,215 @@
+using Comms.App.Abstractions;
+using Comms.App.Data.Inbox;
+using Comms.Models;
+using Comms.Tests.Store;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Comms.Tests.Inbox
+{
+    [TestClass]
+    public class SqliteInboxStoreTests
+    {
+        private FixedTimeProvider _time;
+        private string _dbPath;
+        private string _connectionString;
+
+        [TestInitialize]
+        public void Initialize()
+        {
+            _time = new FixedTimeProvider(new DateTimeOffset(2026, 5, 28, 12, 0, 0, TimeSpan.Zero));
+            _dbPath = Path.Combine(Path.GetTempPath(), $"comms-inbox-{Guid.NewGuid():N}.db");
+            _connectionString = $"Data Source={_dbPath}";
+
+            using var context = NewContext();
+            context.Database.EnsureCreated();
+        }
+
+        [TestCleanup]
+        public void Cleanup()
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(_dbPath))
+            {
+                File.Delete(_dbPath);
+            }
+        }
+
+        private InboxContext NewContext()
+        {
+            var options = new DbContextOptionsBuilder<InboxContext>()
+                .UseSqlite(_connectionString)
+                .Options;
+            return new InboxContext(options);
+        }
+
+        private IInboxStore NewStore()
+        {
+            return new SqliteInboxStore(new TestContextFactory(_connectionString), _time);
+        }
+
+        private static InboundMessage Message(string runId, InboundKind kind, string text)
+        {
+            return new InboundMessage
+            {
+                RunId = runId,
+                Kind = kind,
+                Text = text,
+            };
+        }
+
+        private static readonly TimeSpan NoWait = TimeSpan.Zero;
+
+        [TestMethod]
+        public async Task EnqueueThenPollFromStart_ReturnsMessage_FieldsRoundTrip()
+        {
+            var store = NewStore();
+            var msg = Message("run-1", InboundKind.Goal, "ship it");
+
+            await store.EnqueueAsync(msg, CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count, "Poll from start should return the one enqueued message.");
+            var returned = result.Messages[0];
+            Assert.AreEqual(msg.Id, returned.Id, "Id should round-trip.");
+            Assert.AreEqual("run-1", returned.RunId, "RunId should round-trip.");
+            Assert.AreEqual(InboundKind.Goal, returned.Kind, "Kind should round-trip.");
+            Assert.AreEqual("ship it", returned.Text, "Text should round-trip.");
+            Assert.AreEqual("1", result.NextCursor, "First message gets sequence 1.");
+        }
+
+        [TestMethod]
+        public async Task PollAfterCursor_ReturnsOnlyNewer_InFifoOrder()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "first"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Answer, "second"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Control, "third"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync("1", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Only messages after cursor 1 should be returned.");
+            Assert.AreEqual("second", result.Messages[0].Text, "FIFO: sequence 2 comes first.");
+            Assert.AreEqual("third", result.Messages[1].Text, "FIFO: sequence 3 comes second.");
+            Assert.AreEqual("3", result.NextCursor, "NextCursor is the max returned sequence.");
+        }
+
+        [TestMethod]
+        public async Task AckingCursor_EvictsAckedRows()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "a"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "b"), CancellationToken.None).ConfigureAwait(false);
+
+            // Polling with cursor=2 acks both rows; the next poll's eviction pass removes them.
+            await store.PollAsync("2", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            using var ctx = NewContext();
+            var retained = await ctx.Messages.CountAsync().ConfigureAwait(false);
+            Assert.AreEqual(0, retained, "Acking through the highest sequence should evict every message row.");
+        }
+
+        [TestMethod]
+        public async Task PartialCursor_RetainsUnackedRows()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "a"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "b"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "c"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync("1", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Cursor 1 acks one row, returns the other two.");
+            Assert.AreEqual("b", result.Messages[0].Text, "Remaining messages keep FIFO order.");
+            Assert.AreEqual("c", result.Messages[1].Text, "Remaining messages keep FIFO order.");
+
+            using var ctx = NewContext();
+            var retained = await ctx.Messages.CountAsync().ConfigureAwait(false);
+            Assert.AreEqual(2, retained, "Only the acked row (sequence 1) should be evicted; two remain.");
+        }
+
+        [TestMethod]
+        public async Task PersistsAcrossSeparateStoreAndFactoryInstances()
+        {
+            var writer = NewStore();
+            var msg = Message("run-x", InboundKind.Answer, "durable");
+            await writer.EnqueueAsync(msg, CancellationToken.None).ConfigureAwait(false);
+
+            // A brand-new store + factory over the same db file proves the row survives the writer.
+            var reader = NewStore();
+            var result = await reader.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count, "Enqueued message should survive into a fresh store instance.");
+            Assert.AreEqual(msg.Id, result.Messages[0].Id, "Durable message id should match.");
+            Assert.AreEqual("durable", result.Messages[0].Text, "Durable payload should match.");
+        }
+
+        [TestMethod]
+        public async Task SequenceMonotonicAcrossEviction_NewMessageNotSkipped()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "1"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "2"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "3"), CancellationToken.None).ConfigureAwait(false);
+
+            // Ack all three (cursor=3). The next eviction pass empties the message table.
+            await store.PollAsync("3", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            using (var ctx = NewContext())
+            {
+                Assert.AreEqual(0, await ctx.Messages.CountAsync().ConfigureAwait(false),
+                    "Precondition: all rows evicted before the regression check.");
+            }
+
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "fourth"), CancellationToken.None).ConfigureAwait(false);
+
+            // The consumer still holds cursor=3. If the sequence had reset to rowid-style 1, this poll
+            // would see sequence 1 <= 3, evict it, and return nothing — silent message loss.
+            var result = await store.PollAsync("3", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count,
+                "New message after full eviction must be visible to a consumer holding the old cursor.");
+            Assert.AreEqual("fourth", result.Messages[0].Text, "The reissued message must be the new one.");
+            Assert.AreEqual("4", result.NextCursor, "Sequence must continue at 4, not reset.");
+        }
+
+        [TestMethod]
+        public async Task SequenceContinuesAcrossRestart()
+        {
+            var first = NewStore();
+            await first.EnqueueAsync(Message("r", InboundKind.Goal, "before"), CancellationToken.None).ConfigureAwait(false);
+
+            var beforeResult = await first.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+            var sequenceBefore = long.Parse(beforeResult.NextCursor, System.Globalization.CultureInfo.InvariantCulture);
+
+            // Simulate a restart: a fresh store + factory over the same db file. The persistent counter
+            // must keep climbing rather than resetting.
+            var afterRestart = NewStore();
+            await afterRestart.EnqueueAsync(Message("r", InboundKind.Goal, "after"), CancellationToken.None).ConfigureAwait(false);
+
+            var afterResult = await afterRestart.PollAsync(
+                sequenceBefore.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                NoWait,
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, afterResult.Messages.Count, "The post-restart message should be the only one after the old cursor.");
+            Assert.AreEqual("after", afterResult.Messages[0].Text, "Post-restart message should round-trip.");
+            Assert.AreEqual(sequenceBefore + 1, long.Parse(afterResult.NextCursor, System.Globalization.CultureInfo.InvariantCulture),
+                "Sequence must continue at N+1 across a restart, not reset.");
+        }
+
+        // Minimal IDbContextFactory the singleton store needs. Each call builds a fresh context over
+        // the shared per-test db file, mirroring how AddDbContextFactory hands out short-lived contexts.
+        private sealed class TestContextFactory(string connectionString) : IDbContextFactory<InboxContext>
+        {
+            public InboxContext CreateDbContext()
+            {
+                var options = new DbContextOptionsBuilder<InboxContext>()
+                    .UseSqlite(connectionString)
+                    .Options;
+                return new InboxContext(options);
+            }
+        }
+    }
+}
