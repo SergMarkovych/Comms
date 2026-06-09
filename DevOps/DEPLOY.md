@@ -159,6 +159,11 @@ ASP.NET Core config:
 | `Comms--ApiKey`                | `Comms__ApiKey`                                           |
 | `Telegram--WebhookSecretToken` | `Comms__Channels__telegram__Settings__WebhookSecretToken` |
 
+`Comms--ApiKey` is **not optional**: the `/api/comms` control-plane gate is fail-closed, so
+if it is empty or unset every `/api/comms` request is rejected with `401` (the Telegram
+webhook and `/health` stay reachable). Set it before the app serves traffic. See the API
+authentication section in the root `README.md`.
+
 Two further telegram-channel values are **non-secret deployment params** in
 `parameters.prod.json` (not KV secrets) — `telegramChatId` (approver chat id) and
 `telegramWebhookUrl` (set after the FQDN is known). See step 9. Without all four of

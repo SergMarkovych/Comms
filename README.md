@@ -153,21 +153,30 @@ sweeper are shared across all channels — a new channel inherits them for free.
 
 ## API authentication
 
-The Comms HTTP API (`api/comms/*`) supports an **opt-in API-key gate**. It is **off by
-default** so local development and existing callers keep working with no config change.
+The Comms HTTP API (`api/comms/*`) is protected by a **fail-closed API-key gate**. The
+control plane carries the owner's private goal / answer / control messages, so `Comms:ApiKey`
+is **required**: until an operator configures it, every `api/comms/*` request is rejected.
 
-- **Server** — set `Comms:ApiKey` to a non-empty secret. When set, every request to an
-  `api/comms/*` endpoint must present a matching `X-Comms-Api-Key` header; missing or
-  mismatched keys are rejected with `401` before the action runs (the comparison is
-  constant-time). When `Comms:ApiKey` is empty or unset, the gate is disabled and the
-  endpoints are open.
+- **Server** — set `Comms:ApiKey` to a non-empty secret. Every request to an `api/comms/*`
+  endpoint must then present a matching `X-Comms-Api-Key` header; missing or mismatched keys
+  are rejected with `401` before the action runs (the comparison is constant-time). When
+  `Comms:ApiKey` is **empty or unset the gate fails closed** — every `api/comms/*` request is
+  rejected with `401` (it is never left open). The Telegram webhook and `/health` are exempt
+  (see below), so an unconfigured key never breaks liveness probes or inbound Telegram.
 - **Client** — set `CommsClient:ApiKey` on the consumer to the same value. The typed
   `ICommsClient` then attaches the `X-Comms-Api-Key` header to every request automatically.
-  Leave it empty when the service has no key configured.
 
-`Comms:ApiKey` and `CommsClient:ApiKey` are **secrets**: supply them via user-secrets,
-environment variables (`Comms__ApiKey`, `CommsClient__ApiKey`), or a secret store — never a
-committed config file — and they are never logged.
+**Local development** — copy `CommsApp/appsettings.Development.example.json` to
+`appsettings.Development.json` and keep the committed dev key (`Comms:ApiKey` =
+`dev-local-comms-key`); set the consumer's `CommsClient:ApiKey` to the same value. The dev
+key is a non-secret local convention so the fail-closed gate stays satisfied out of the box.
+
+**Production** — inject `Comms:ApiKey` as a real secret via env (`Comms__ApiKey`) or Key
+Vault; never commit a prod key. See `DevOps/DEPLOY.md` step 7.
+
+`Comms:ApiKey` and `CommsClient:ApiKey` are **secrets** in any non-dev environment: supply
+them via user-secrets, environment variables (`Comms__ApiKey`, `CommsClient__ApiKey`), or a
+secret store — never a committed config file — and they are never logged.
 
 Two endpoints are intentionally **exempt** from the API key:
 
