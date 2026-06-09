@@ -10,7 +10,8 @@ namespace Comms.App.Data.Inbox
     // (TaskCompletionSource registry, the durable row only resilience-backs the approval state
     // machine). The inbox is transport-only for v1; a durable DbSet is the documented upgrade
     // (mirrors how StoreServicesExtensions defers the Shared store) and is registered behind the
-    // IInboxStore interface so the swap is a one-line DI change.
+    // IInboxStore interface so the swap is a one-line DI change. Retention is bounded by evicting
+    // acked messages on each poll (see EvictThrough), so the store holds only unacked messages.
     //
     // Registered as a singleton: the cursor sequence and the new-message signal must be shared
     // across requests, exactly as InMemoryPendingRequestStore is a singleton.
@@ -58,6 +59,11 @@ namespace Comms.App.Data.Inbox
         public async Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct)
         {
             var cursor = ParseCursor(afterCursor);
+
+            // Drop everything the consumer has acked (sequence <= cursor) before serving this poll,
+            // keeping the in-memory store bounded to unacked messages instead of the process lifetime.
+            EvictThrough(cursor);
+
             var deadline = timeProvider.GetUtcNow() + maxWait;
 
             while (true)
@@ -133,6 +139,57 @@ namespace Comms.App.Data.Inbox
                     NextCursor = maxSeen.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 };
                 return true;
+            }
+        }
+
+        // The supplied poll cursor is the consumer's consumed-watermark: by asking for messages
+        // strictly after it, the single forward-only ADR-0007 consumer (AQueenApp) implicitly acks
+        // everything at or below it. Removing those bounds the store to unacked messages. Entries
+        // above the cursor are retained for at-least-once redelivery until a later poll moves past
+        // them. (A blank/garbage cursor parses to 0 and acks nothing, so first polls evict nothing.)
+        private void EvictThrough(long cursor)
+        {
+            if (cursor <= 0)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                List<long> acked = null;
+                foreach (var sequence in _bySequence.Keys)
+                {
+                    if (sequence > cursor)
+                    {
+                        // Keys enumerate ascending; nothing further qualifies.
+                        break;
+                    }
+
+                    (acked ??= new List<long>()).Add(sequence);
+                }
+
+                if (acked == null)
+                {
+                    return;
+                }
+
+                foreach (var sequence in acked)
+                {
+                    _bySequence.Remove(sequence);
+                }
+            }
+        }
+
+        // Test hook: count of retained (unacked) messages. The store is bounded to this; a healthy
+        // forward-only consumer keeps it near zero.
+        internal int PendingCount
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _bySequence.Count;
+                }
             }
         }
 
