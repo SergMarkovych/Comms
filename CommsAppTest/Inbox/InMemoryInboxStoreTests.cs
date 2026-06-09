@@ -113,6 +113,44 @@ namespace Comms.Tests.Inbox
             Assert.AreEqual("late arrival", result.Messages[0].Text, "The awaited message should be delivered.");
         }
 
+        [TestMethod]
+        public async Task Poll_AfterAckingCursor_EvictsAckedMessagesToBoundMemory()
+        {
+            // Capture: three messages, then drain them from the start.
+            await _store.EnqueueAsync(Goal("run-1", "a"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(Goal("run-1", "b"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(Goal("run-1", "c"), CancellationToken.None).ConfigureAwait(false);
+            var drained = await _store.PollAsync(null, ShortWait, CancellationToken.None).ConfigureAwait(false);
+
+            // Action: poll again at the drained cursor — the consumer thereby acks all three.
+            await _store.PollAsync(drained.NextCursor, TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert: messages at or below the polled cursor are evicted, so nothing is retained.
+            Assert.AreEqual(
+                0,
+                ((InMemoryInboxStore)_store).PendingCount,
+                "Acked messages should be evicted, leaving the store bounded and empty.");
+        }
+
+        [TestMethod]
+        public async Task Poll_AtPartialCursor_RetainsUnackedMessages()
+        {
+            // Capture: three messages (sequences 1..3).
+            await _store.EnqueueAsync(Goal("run-1", "a"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(Goal("run-1", "b"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(Goal("run-1", "c"), CancellationToken.None).ConfigureAwait(false);
+
+            // Action: poll acking only sequence 1; sequences 2 and 3 remain unacked.
+            var result = await _store.PollAsync("1", ShortWait, CancellationToken.None).ConfigureAwait(false);
+
+            // Assert: the two unacked messages are still delivered and still retained for redelivery.
+            Assert.AreEqual(2, result.Messages.Count, "Messages newer than the cursor should still be delivered.");
+            Assert.AreEqual(
+                2,
+                ((InMemoryInboxStore)_store).PendingCount,
+                "Only the acked message (seq 1) should be evicted; unacked messages are retained.");
+        }
+
         private static InboundMessage Goal(string runId, string text) =>
             new() { RunId = runId, Kind = InboundKind.Goal, Text = text };
 
