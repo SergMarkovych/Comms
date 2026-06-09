@@ -28,6 +28,7 @@ namespace Comms.App.Data.Inbox
         private readonly IDbContextFactory<InboxContext> _contextFactory;
         private readonly TimeProvider _timeProvider;
         private readonly Lock _gate = new();
+        private readonly SemaphoreSlim _enqueueLock = new(1, 1);
 
         private TaskCompletionSource _arrival =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,38 +50,46 @@ namespace Comms.App.Data.Inbox
                 ? msg with { ReceivedAtUtc = _timeProvider.GetUtcNow() }
                 : msg;
 
-            await using var context = await _contextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
-
-            // The counter increment and the message insert must be one atomic unit: the assigned
-            // sequence has to be unique and gap-free w.r.t. the persisted counter. SQLite serializes
-            // writers, so the transaction is sufficient for the single-instance v1.
-            await using var transaction = await context.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-
-            var counter = await context.Sequence
-                .FirstOrDefaultAsync(s => s.Id == 1, ct)
-                .ConfigureAwait(false);
-
-            if (counter == null)
+            // Serialize enqueues so the read-increment-write of the persistent counter is atomic at
+            // the application level instead of relying on SQLite's cross-transaction snapshot/lock
+            // timing. Two concurrent deferred transactions could read the same LastSequence and
+            // collide on the Sequence primary key; a process-level lock removes that hazard for the
+            // single-instance v1 (a multi-instance deployment would also need BEGIN IMMEDIATE).
+            await _enqueueLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                counter = new InboxSequenceRow { Id = 1, LastSequence = 0 };
-                context.Sequence.Add(counter);
+                await using var context = await _contextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+                await using var transaction = await context.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+                var counter = await context.Sequence
+                    .FirstOrDefaultAsync(s => s.Id == 1, ct)
+                    .ConfigureAwait(false);
+
+                if (counter == null)
+                {
+                    counter = new InboxSequenceRow { Id = 1, LastSequence = 0 };
+                    context.Sequence.Add(counter);
+                }
+
+                counter.LastSequence++;
+
+                context.Messages.Add(new InboxRow
+                {
+                    Sequence = counter.LastSequence,
+                    Id = stamped.Id,
+                    RunId = stamped.RunId,
+                    Kind = stamped.Kind,
+                    Text = stamped.Text,
+                    ReceivedAtUtc = stamped.ReceivedAtUtc,
+                });
+
+                await context.SaveChangesAsync(ct).ConfigureAwait(false);
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
             }
-
-            counter.LastSequence++;
-            var sequence = counter.LastSequence;
-
-            context.Messages.Add(new InboxRow
+            finally
             {
-                Sequence = sequence,
-                Id = stamped.Id,
-                RunId = stamped.RunId,
-                Kind = stamped.Kind,
-                Text = stamped.Text,
-                ReceivedAtUtc = stamped.ReceivedAtUtc,
-            });
-
-            await context.SaveChangesAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
+                _enqueueLock.Release();
+            }
 
             Signal();
         }

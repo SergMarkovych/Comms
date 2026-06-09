@@ -23,6 +23,10 @@ namespace Comms.Tests.Inbox
 
             using var context = NewContext();
             context.Database.EnsureCreated();
+
+            // Mirror production (Program.cs) so concurrent reader/writer tests don't trip the
+            // rollback-journal's exclusive lock; WAL persists in the db file once set.
+            context.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         }
 
         [TestCleanup]
@@ -197,6 +201,53 @@ namespace Comms.Tests.Inbox
             Assert.AreEqual("after", afterResult.Messages[0].Text, "Post-restart message should round-trip.");
             Assert.AreEqual(sequenceBefore + 1, long.Parse(afterResult.NextCursor, System.Globalization.CultureInfo.InvariantCulture),
                 "Sequence must continue at N+1 across a restart, not reset.");
+        }
+
+        [TestMethod]
+        public async Task ConcurrentEnqueues_AllPersistWithDistinctSequences()
+        {
+            var store = NewStore();
+            const int count = 20;
+
+            // Fire all enqueues at once. Without the enqueue lock these race the persistent counter
+            // and collide on the Sequence primary key, dropping messages.
+            var tasks = new List<Task>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var text = "m" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                tasks.Add(store.EnqueueAsync(Message("r", InboundKind.Goal, text), CancellationToken.None));
+            }
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            var result = await store.PollAsync("0", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(count, result.Messages.Count,
+                "Every concurrent enqueue must persist; none dropped to a PK collision or lock error.");
+            Assert.AreEqual(
+                count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                result.NextCursor,
+                "Concurrent enqueues must get contiguous sequences 1..N with no reuse.");
+        }
+
+        [TestMethod]
+        [Timeout(15000)]
+        public async Task ParkedPoll_WakesWhenMessageEnqueued()
+        {
+            var store = NewStore();
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            // Park on an empty inbox with a real wait, then enqueue: the arrival signal must wake the
+            // parked poll rather than letting it sit to the deadline. guard fails fast if the signal
+            // path is broken (the FixedTimeProvider delay never fires on its own).
+            var pollTask = store.PollAsync("0", TimeSpan.FromSeconds(5), guard.Token);
+            await store.EnqueueAsync(Message("r", InboundKind.Goal, "late arrival"), CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var result = await pollTask.ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count, "A message enqueued during the wait should wake the parked poll.");
+            Assert.AreEqual("late arrival", result.Messages[0].Text, "The awaited message should be delivered.");
         }
 
         // Minimal IDbContextFactory the singleton store needs. Each call builds a fresh context over
