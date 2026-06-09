@@ -3,10 +3,11 @@ using System.Text;
 
 namespace Comms.App.Middleware
 {
-    // Opt-in API-key gate for the api/comms/* surface. When Comms:ApiKey is empty/unset the gate is
-    // OFF (local dev and existing callers are unaffected); when it is configured, every request that
-    // reaches this middleware must present a matching X-Comms-Api-Key header or it is rejected with 401
-    // before the action runs.
+    // Fail-closed API-key gate for the api/comms/* surface. When Comms:ApiKey is empty/unset the gate is
+    // FAIL-CLOSED: every request that reaches this middleware is rejected with 401 until an operator
+    // configures a key (the control plane carries the owner's private goal/answer/control messages, so an
+    // unconfigured gate must never pass them through). When a key IS configured, every request must present
+    // a matching X-Comms-Api-Key header or it is likewise rejected with 401 before the action runs.
     //
     // This is intentionally a plain shared-secret check, NOT an identity scheme. The Telegram webhook
     // carries its own X-Telegram-Bot-Api-Secret-Token (Telegram cannot present an app key) and /health
@@ -21,7 +22,7 @@ namespace Comms.App.Middleware
         public const string ApiKeyHeader = "X-Comms-Api-Key";
 
         // Hold the expected key as bytes so the comparison is allocation-light and constant-time.
-        // Empty key => gate disabled (the value is treated as a secret and is never logged).
+        // Empty key => gate fails closed (the value is treated as a secret and is never logged).
         private readonly byte[] _expectedKeyBytes = string.IsNullOrEmpty(configuredApiKey)
             ? []
             : Encoding.UTF8.GetBytes(configuredApiKey);
@@ -30,8 +31,8 @@ namespace Comms.App.Middleware
         {
             if (_expectedKeyBytes.Length == 0)
             {
-                // Auth not configured: opt-in is off, pass everything through.
-                await next(context).ConfigureAwait(false);
+                // Auth not configured: fail closed -- reject every /api/comms request until a key is set.
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
             }
 

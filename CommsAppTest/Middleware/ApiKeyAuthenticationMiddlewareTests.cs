@@ -57,7 +57,7 @@ namespace Comms.Tests.Middleware
         }
 
         [TestMethod]
-        public async Task NoKeyConfigured_NoHeader_CallsNext_BackCompatRemainsOpen()
+        public async Task NoKeyConfigured_Returns401_AndDoesNotCallNext()
         {
             var nextCalled = false;
             var middleware = new ApiKeyAuthenticationMiddleware(_ => { nextCalled = true; return Task.CompletedTask; }, configuredApiKey: string.Empty);
@@ -65,10 +65,10 @@ namespace Comms.Tests.Middleware
 
             await middleware.InvokeAsync(context).ConfigureAwait(false);
 
-            Assert.IsTrue(nextCalled,
-                "With no key configured the endpoint must stay open (opt-in off preserves local dev + existing tests).");
-            Assert.AreNotEqual(StatusCodes.Status401Unauthorized, context.Response.StatusCode,
-                "An unconfigured gate must not reject any request.");
+            Assert.AreEqual(StatusCodes.Status401Unauthorized, context.Response.StatusCode,
+                "An unconfigured gate must fail closed: reject every /api/comms request with 401 until a key is set.");
+            Assert.IsFalse(nextCalled,
+                "An unconfigured gate must short-circuit before the action runs (never expose the control plane).");
         }
 
         // The webhook (own secret-token gate) and /health must never be gated by the API key. They stay
