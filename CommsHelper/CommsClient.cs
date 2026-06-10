@@ -58,7 +58,10 @@ namespace Comms.Helper
         public async Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct)
         {
             var response = await httpClient
-                .PostAsync($"api/comms/topics/{messageThreadId}/close", content: null, ct)
+                .PostAsync(
+                    new Uri($"api/comms/topics/{messageThreadId}/close", UriKind.Relative),
+                    content: null,
+                    ct)
                 .ConfigureAwait(false);
 
             return response.IsSuccessStatusCode

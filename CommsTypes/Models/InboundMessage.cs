@@ -14,5 +14,6 @@ namespace Comms.Models
         public required InboundKind Kind { get; init; }
         public required string Text { get; init; }
         public DateTimeOffset ReceivedAtUtc { get; init; }
+        public int? MessageThreadId { get; init; }
     }
 }

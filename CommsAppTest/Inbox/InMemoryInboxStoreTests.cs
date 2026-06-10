@@ -151,6 +151,35 @@ namespace Comms.Tests.Inbox
                 "Only the acked message (seq 1) should be evicted; unacked messages are retained.");
         }
 
+        [TestMethod]
+        public async Task Enqueue_ThenPoll_RoundTripsMessageThreadId()
+        {
+            // Retrieve
+            var withThread = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Answer,
+                Text = "yes",
+                MessageThreadId = 12345,
+            };
+            var withoutThread = Goal("run-2", "fresh start");
+
+            // Capture
+            await _store.EnqueueAsync(withThread, CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(withoutThread, CancellationToken.None).ConfigureAwait(false);
+
+            // Action
+            var result = await _store.PollAsync(afterCursor: null, ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            // Assert
+            Assert.AreEqual(2, result.Messages.Count, "Both enqueued messages should be returned.");
+            Assert.AreEqual(12345, result.Messages[0].MessageThreadId,
+                "An explicit MessageThreadId must round-trip through enqueue->poll.");
+            Assert.IsNull(result.Messages[1].MessageThreadId,
+                "A message enqueued without a thread id must poll back as null.");
+        }
+
         private static InboundMessage Goal(string runId, string text) =>
             new() { RunId = runId, Kind = InboundKind.Goal, Text = text };
 

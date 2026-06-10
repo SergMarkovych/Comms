@@ -89,6 +89,44 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
+        public async Task OwnerMessageWithThread_PopulatesMessageThreadId()
+        {
+            // Retrieve
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer yes", threadId: 12345);
+
+            // Capture
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            // Action / Assert
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.AreEqual(12345, enqueued[0].MessageThreadId,
+                "The Telegram message_thread_id must flow through explicitly as MessageThreadId.");
+        }
+
+        [TestMethod]
+        public async Task OwnerMessageWithNoThread_LeavesMessageThreadIdNull()
+        {
+            // Retrieve
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/goal start fresh", threadId: null);
+
+            // Capture
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            // Action / Assert
+            Assert.AreEqual(1, enqueued.Count, "A new-run /goal must still enqueue.");
+            Assert.IsNull(enqueued[0].MessageThreadId,
+                "A message with no forum topic must leave MessageThreadId null.");
+        }
+
+        [TestMethod]
         public async Task GoalWithNoThread_MintsNonEmptyRunId()
         {
             var inbox = NewInbox();

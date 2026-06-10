@@ -100,6 +100,7 @@ namespace Comms.App.Channels.Telegram
                     RunId = runId,
                     Kind = kind,
                     Text = text,
+                    MessageThreadId = message.MessageThreadId,
                 },
                 ct).ConfigureAwait(false);
 
