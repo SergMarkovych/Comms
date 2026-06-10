@@ -46,6 +46,7 @@ namespace CommsApp
                     if (inboxContext.Database.IsSqlite())
                     {
                         inboxContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                        InboxSchemaUpgrade.EnsureMessageThreadIdColumn(inboxContext.Database);
                     }
                 }
             }
