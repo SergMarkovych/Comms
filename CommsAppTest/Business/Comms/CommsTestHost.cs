@@ -16,6 +16,7 @@ namespace Comms.Tests.Business.Comms
         public CommsTestHost()
         {
             FakeChannel = new FakeNotificationChannel();
+            FakeForumTopics = new FakeForumTopicService();
 
             var services = new ServiceCollection();
 
@@ -36,10 +37,14 @@ namespace Comms.Tests.Business.Comms
             // Substitute the real Telegram channel with a fake, keyed exactly as the factory looks it up.
             services.AddKeyedSingleton<INotificationChannel>(ChannelId, FakeChannel);
 
+            services.AddSingleton<IForumTopicService>(FakeForumTopics);
+
             _provider = services.BuildServiceProvider();
         }
 
         public FakeNotificationChannel FakeChannel { get; }
+
+        public FakeForumTopicService FakeForumTopics { get; }
 
         public T GetRequiredService<T>()
         {

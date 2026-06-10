@@ -21,5 +21,7 @@ namespace Comms.App.Data.Inbox
         public string Text { get; set; }
 
         public DateTimeOffset ReceivedAtUtc { get; set; }
+
+        public int? MessageThreadId { get; set; }
     }
 }

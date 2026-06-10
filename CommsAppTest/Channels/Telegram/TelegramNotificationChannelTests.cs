@@ -37,6 +37,42 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
+        public async Task SendAsync_WithMessageThreadId_ThreadsSendIntoThatTopic()
+        {
+            // Retrieve
+            var client = new FakeTelegramBotClient();
+            var channel = NewChannel(client);
+            var message = new NotifyMessage { Text = "run update", ChannelId = "telegram", MessageThreadId = 4242 };
+
+            // Capture
+            await channel.SendAsync(message, CancellationToken.None).ConfigureAwait(false);
+
+            // Action
+            var sent = SingleRequestOf<SendMessageRequest>(client);
+
+            // Assert
+            Assert.AreEqual(4242, sent.MessageThreadId, "Send must be threaded into the supplied topic id.");
+        }
+
+        [TestMethod]
+        public async Task SendAsync_WithoutMessageThreadId_SendsToGeneral()
+        {
+            // Retrieve
+            var client = new FakeTelegramBotClient();
+            var channel = NewChannel(client);
+            var message = new NotifyMessage { Text = "run update", ChannelId = "telegram" };
+
+            // Capture
+            await channel.SendAsync(message, CancellationToken.None).ConfigureAwait(false);
+
+            // Action
+            var sent = SingleRequestOf<SendMessageRequest>(client);
+
+            // Assert
+            Assert.IsNull(sent.MessageThreadId, "A null thread id must leave the send on the group root (General).");
+        }
+
+        [TestMethod]
         public async Task AskAsync_SendsInlineKeyboard_WithCallbackDataPerChoice()
         {
             // Retrieve

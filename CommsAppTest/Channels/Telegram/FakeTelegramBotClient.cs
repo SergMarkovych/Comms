@@ -12,19 +12,26 @@ namespace Comms.Tests.Channels.Telegram
     // method lets tests capture the request objects without touching the real Telegram API.
     public sealed class FakeTelegramBotClient : ITelegramBotClient
     {
+        // The MessageThreadId handed back for every CreateForumTopic so tests can assert the service
+        // surfaces the bot client's id rather than a fabricated one.
+        public const int CreatedThreadId = 4242;
+
         public ConcurrentQueue<IRequest> Requests { get; } = new();
 
         public Task<TResponse> SendRequest<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
         {
             Requests.Enqueue(request);
 
-            // SendMessage returns Message; AnswerCallbackQuery returns bool. Hand back a default-shaped
-            // value of the requested type so the awaiting extension method completes.
+            // SendMessage returns Message; CreateForumTopic returns ForumTopic; AnswerCallbackQuery and
+            // CloseForumTopic return bool. Hand back a shaped value of the requested type so the awaiting
+            // extension method completes.
             object result = typeof(TResponse) == typeof(Message)
                 ? new Message()
-                : typeof(TResponse) == typeof(bool)
-                    ? true
-                    : default(TResponse);
+                : typeof(TResponse) == typeof(ForumTopic)
+                    ? new ForumTopic { MessageThreadId = CreatedThreadId }
+                    : typeof(TResponse) == typeof(bool)
+                        ? true
+                        : default(TResponse);
 
             return Task.FromResult((TResponse)result);
         }

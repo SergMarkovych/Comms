@@ -231,6 +231,31 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
+        public async Task EnqueueThenPoll_RoundTripsMessageThreadId()
+        {
+            var store = NewStore();
+            var withThread = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Answer,
+                Text = "yes",
+                MessageThreadId = 12345,
+            };
+            var withoutThread = Message("run-2", InboundKind.Goal, "fresh start");
+
+            await store.EnqueueAsync(withThread, CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(withoutThread, CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Both enqueued messages should be returned.");
+            Assert.AreEqual(12345, result.Messages[0].MessageThreadId,
+                "An explicit MessageThreadId must persist and round-trip through the SQLite store.");
+            Assert.IsNull(result.Messages[1].MessageThreadId,
+                "A message persisted without a thread id must poll back as null.");
+        }
+
+        [TestMethod]
         [Timeout(15000)]
         public async Task ParkedPoll_WakesWhenMessageEnqueued()
         {

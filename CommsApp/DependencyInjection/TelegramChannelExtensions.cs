@@ -1,6 +1,7 @@
 using Comms.App.Abstractions;
 using Comms.App.Channels.Telegram;
 using Comms.Types.Configurations;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Telegram.Bot;
@@ -63,6 +64,16 @@ public static partial class ServicesExtensions
                 droppedChannels,
                 sp.GetRequiredService<ILogger<DroppedTelegramChannelWarner>>()));
         }
+
+        // Forum-topic creation/closing targets a specific channel's chat; bind the unkeyed
+        // IForumTopicService (used by CommsController) to the DefaultChannel so constructor
+        // injection resolves a concrete chat without a per-call key.
+        if (!string.IsNullOrWhiteSpace(settings.DefaultChannel)
+            && settings.Channels.ContainsKey(settings.DefaultChannel))
+        {
+            services.AddSingleton<IForumTopicService>(sp =>
+                sp.GetRequiredKeyedService<IForumTopicService>(settings.DefaultChannel));
+        }
     }
 
     private static void RegisterChannel(
@@ -76,6 +87,12 @@ public static partial class ServicesExtensions
         services.AddKeyedSingleton<INotificationChannel>(
             channelId,
             (sp, key) => new TelegramNotificationChannel(
+                sp.GetRequiredKeyedService<ITelegramBotClient>(key),
+                sp.GetRequiredKeyedService<TelegramChannelOptions>(key)));
+
+        services.AddKeyedSingleton<IForumTopicService>(
+            channelId,
+            (sp, key) => new TelegramForumTopicService(
                 sp.GetRequiredKeyedService<ITelegramBotClient>(key),
                 sp.GetRequiredKeyedService<TelegramChannelOptions>(key)));
     }
