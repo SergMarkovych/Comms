@@ -1,4 +1,6 @@
+using Comms.App.Abstractions;
 using Comms.App.Business.Comms;
+using Comms.Dto;
 using Comms.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,7 +12,7 @@ namespace Comms.App.Controllers
     // the gate is the documented seam for that swap.
     [ApiController]
     [Route("api/[controller]")]
-    public class CommsController(ICommsFacade commsFacade) : ControllerBase
+    public class CommsController(ICommsFacade commsFacade, IForumTopicService forumTopics) : ControllerBase
     {
         private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
@@ -41,6 +43,27 @@ namespace Comms.App.Controllers
 
             // A success envelope with a null Value means "still pending after the wait" — re-poll.
             return result.Value == null ? NoContent() : Ok(result.Value);
+        }
+
+        [HttpPost("topics")]
+        public async Task<IActionResult> CreateTopic([FromBody] CreateTopicRequest request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.Name))
+            {
+                return BadRequest();
+            }
+
+            var result = await forumTopics.CreateAsync(request.Name, HttpContext.RequestAborted).ConfigureAwait(false);
+            return result.IsSuccess
+                ? Ok(new CreateTopicResult { MessageThreadId = result.Value })
+                : BadRequest(result.Error);
+        }
+
+        [HttpPost("topics/{messageThreadId:int}/close")]
+        public async Task<IActionResult> CloseTopic(int messageThreadId)
+        {
+            var result = await forumTopics.CloseAsync(messageThreadId, HttpContext.RequestAborted).ConfigureAwait(false);
+            return result.IsSuccess ? Accepted() : BadRequest(result.Error);
         }
 
         [HttpGet("requests/{id}")]

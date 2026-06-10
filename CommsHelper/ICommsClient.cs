@@ -1,4 +1,5 @@
 using Comms.Dto;
+using Comms.Messages;
 using Comms.Models;
 
 namespace Comms.Helper
@@ -6,6 +7,10 @@ namespace Comms.Helper
     public interface ICommsClient
     {
         Task NotifyAsync(NotifyMessage msg, CancellationToken ct);
+
+        Task<Result<int>> CreateTopicAsync(string runId, string name, CancellationToken ct);
+
+        Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct);
 
         Task<Answer> AskAsync(ApprovalRequest request, CancellationToken ct);
 

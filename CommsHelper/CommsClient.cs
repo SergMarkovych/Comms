@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Comms.Dto;
+using Comms.Messages;
 using Comms.Models;
 using Microsoft.Extensions.Options;
 
@@ -27,6 +28,42 @@ namespace Comms.Helper
                 .PostAsJsonAsync("api/comms/notify", msg, JsonOptions, ct)
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
+        }
+
+        public async Task<Result<int>> CreateTopicAsync(string runId, string name, CancellationToken ct)
+        {
+            var request = new CreateTopicRequest { RunId = runId, Name = name };
+
+            var response = await httpClient
+                .PostAsJsonAsync("api/comms/topics", request, JsonOptions, ct)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return Result<int>.Fail("ERRCLT001", $"CreateTopic failed with status {(int)response.StatusCode}.");
+            }
+
+            var result = await response.Content
+                .ReadFromJsonAsync<CreateTopicResult>(JsonOptions, ct)
+                .ConfigureAwait(false);
+
+            if (result == null)
+            {
+                return Result<int>.Fail("ERRCLT002", "CreateTopic returned no result body.");
+            }
+
+            return Result<int>.Ok(result.MessageThreadId);
+        }
+
+        public async Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct)
+        {
+            var response = await httpClient
+                .PostAsync($"api/comms/topics/{messageThreadId}/close", content: null, ct)
+                .ConfigureAwait(false);
+
+            return response.IsSuccessStatusCode
+                ? Result.Ok()
+                : Result.Fail("ERRCLT003", $"CloseTopic failed with status {(int)response.StatusCode}.");
         }
 
         public async Task<Answer> AskAsync(ApprovalRequest request, CancellationToken ct)

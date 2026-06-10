@@ -4,6 +4,7 @@ using Comms.App.Controllers;
 using Comms.App.Engine;
 using Comms.Dto;
 using Comms.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -27,7 +28,10 @@ namespace Comms.Tests.Business.Comms
             _facade = _host.GetRequiredService<ICommsFacade>();
             _engine = _host.GetRequiredService<IApprovalEngine>();
             _tokenService = _host.GetRequiredService<ICorrelationTokenService>();
-            _controller = new CommsController(_facade);
+            _controller = new CommsController(_facade, _host.FakeForumTopics)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+            };
         }
 
         [TestMethod]
@@ -109,6 +113,50 @@ namespace Comms.Tests.Business.Comms
                 "The channel's plain send should have been called.");
             Assert.AreEqual(text, sent.Text,
                 $"Channel should receive the original text; got '{sent.Text}'.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_CreatesForumTopic_ReturnsThreadId()
+        {
+            var request = new CreateTopicRequest { RunId = "run-7", Name = "run-7 deploy" };
+
+            var actionResult = await _controller.CreateTopic(request).ConfigureAwait(false);
+
+            var ok = actionResult as OkObjectResult;
+            Assert.IsNotNull(ok, $"CreateTopic should map to 200; got {actionResult.GetType().Name}.");
+
+            var result = ok.Value as CreateTopicResult;
+            Assert.IsNotNull(result, "200 body should carry the CreateTopicResult.");
+            Assert.AreEqual(FakeForumTopicService.ThreadId, result.MessageThreadId,
+                "Result should carry the new topic's MessageThreadId.");
+
+            Assert.IsTrue(_host.FakeForumTopics.Created.TryDequeue(out var createdName),
+                "The forum-topic service should have been asked to create a topic.");
+            Assert.AreEqual("run-7 deploy", createdName, "Service should receive the request name verbatim.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_BlankName_ReturnsBadRequest()
+        {
+            var actionResult = await _controller.CreateTopic(new CreateTopicRequest { RunId = "run-7", Name = "  " })
+                .ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<BadRequestResult>(actionResult,
+                $"A blank name should map to 400; got {actionResult.GetType().Name}.");
+            Assert.AreEqual(0, _host.FakeForumTopics.Created.Count,
+                "A rejected request must not reach the forum-topic service.");
+        }
+
+        [TestMethod]
+        public async Task CloseTopic_ClosesTheGivenThreadId_ReturnsAccepted()
+        {
+            var actionResult = await _controller.CloseTopic(4242).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<AcceptedResult>(actionResult,
+                $"CloseTopic should map to 202; got {actionResult.GetType().Name}.");
+            Assert.IsTrue(_host.FakeForumTopics.Closed.TryDequeue(out var closedId),
+                "The forum-topic service should have been asked to close a topic.");
+            Assert.AreEqual(4242, closedId, "Service should receive the supplied thread id.");
         }
 
         [TestMethod]

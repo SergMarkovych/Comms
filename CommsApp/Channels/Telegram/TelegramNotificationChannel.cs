@@ -16,7 +16,8 @@ namespace Comms.App.Channels.Telegram
         {
             ArgumentNullException.ThrowIfNull(msg);
 
-            return client.SendMessage(_chatId, msg.Text, cancellationToken: ct);
+            return client.SendMessage(
+                _chatId, msg.Text, messageThreadId: msg.MessageThreadId, cancellationToken: ct);
         }
 
         public Task AskAsync(ApprovalRequest request, string correlationToken, CancellationToken ct)
