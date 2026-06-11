@@ -41,14 +41,14 @@ ADO area path: `Apps\Comms`. Tracking item: **AB#327**.
 
 | # | Step | One-time? | Blocking? | Status |
 |---|------|-----------|-----------|--------|
-| 1 | **Azure subscription on Pay-As-You-Go** — free-trial quota blocks Container Apps provisioning. This is the gate. | one-time | **HARD GATE** | ⚪ pending — see **AB#2 / AB#5** (due 2026-06-12) |
+| 1 | **Azure subscription on Pay-As-You-Go** — NOT a provisioning gate. A `what-if` on 2026-06-11 provisioned the whole stack clean on the current subscription (17 resources, `status: Succeeded`, no quota/billing error). PAYG is needed for the deploy to *survive*: the subscription is `FreeTrial_2014-09-01` with **spendingLimit On**, so once the always-on stack bills past the free credit it auto-**suspends**, and the trial **expires ~2026-06-12** (AB#2) after which resources are torn down. | one-time | **survival, not provisioning** | ⚪ pending — see **AB#2 / AB#5** |
 | 2 | **Rotated Telegram bot token** — the prod KV `Telegram--BotToken` MUST be the NEW token from the rotation, never the history-leaked dev token. | one-time | **HARD GATE** | ⚪ pending — see **AB#330** |
 | 3 | Azure CLI ≥ 2.60 with `az bicep install` | one-time per machine | yes | verify: `az version` |
 | 4 | ADO service connection (`comms-prod-azure`) scoped to `comms-prod-rg`, with **Contributor + User Access Administrator** (UAA needed because Bicep creates role assignments) | one-time | yes (only if deploying via pipeline) | DEPLOY.md §3 |
 | 5 | Approver Telegram chat id (for `telegramChatId` param) | one-time | yes | ⚪ supply at DEPLOY.md §9 |
 | 6 | A strong random `Telegram--WebhookSecretToken` (the ONLY authenticator on the public webhook endpoint) | one-time | yes | generate at DEPLOY.md §7 |
 
-> **Do not start the deploy until #1 and #2 are both cleared.** #1 makes provisioning physically possible; #2 prevents re-publishing a leaked secret into prod. Both are tracked separately and are user-gated (Azure billing + secret rotation).
+> **#2 is a true hard gate; #1 is conditional.** #2 (rotated token) prevents re-publishing a leaked secret into prod — never deploy without it. #1 (PAYG) is **not** required to provision — the stack deploys clean on the trial (verified by `what-if`, 2026-06-11) — but on the trial it will suspend (spending limit) or be torn down (trial expiry ~2026-06-12). Deploy on the trial ONLY for a throwaway live-verify you tear down immediately; upgrade to PAYG for any deployment meant to persist. Both are user-gated (Azure billing + secret rotation).
 
 ## 2. Quick path (execute once prerequisites clear)
 
@@ -104,7 +104,7 @@ az containerapp logs show --name comms-prod-app --resource-group comms-prod-rg -
 
 | Cadence | Activity | Command / reference |
 |---------|----------|---------------------|
-| **2026-06-12 (CRITICAL)** | Azure subscription → PAYG. Until done, ACA provisioning is blocked. | AB#2 / AB#5 |
+| **2026-06-12 (CRITICAL)** | Azure subscription → PAYG before the free trial lapses — else the subscription is disabled and all resources torn down. (Provisioning itself is not blocked on the trial; survival is.) | AB#2 / AB#5 |
 | Per release | Build + push new image tag, redeploy | DEPLOY.md §6 (`az acr build` with incremented tag) + §9 redeploy |
 | On secret rotation | Re-`az keyvault secret set` then restart revision | DEPLOY.md §7 |
 | Bot-token rotation (≥ every 90 days from last rotation, or on suspected leak) | Rotate via @BotFather → update `Telegram--BotToken` in KV → restart → re-verify §3.5 | AB#330 establishes the first rotation |
@@ -127,15 +127,15 @@ Cause: storage account names are globally unique; `commsprodstore` may be taken.
 **5.5 SQLite errors / DB locked over the Azure Files mount.**
 Cause: SMB share + SQLite needs WAL. Already handled — `Program.cs` sets `PRAGMA journal_mode=WAL` on first open (guarded by `Database.IsSqlite()`); WAL side-car files land on the share. No action unless WAL files are missing, which indicates the pragma didn't run (check startup logs). (DEPLOY.md §11.)
 
-**5.6 Provisioning blocked / quota error on Container Apps.**
-Cause: subscription still on free trial. Fix: clear AB#2/AB#5 (PAYG upgrade) first — this is the Section 1 hard gate, not a transient error.
+**5.6 Subscription suspended / resources disappear (free-trial billing).**
+Cause: NOT a provisioning quota — provisioning succeeds on the trial (verified by `what-if`). The free trial has **spendingLimit On**: once the always-on stack (min-1 replica + ACR + storage) bills past the free credit the subscription auto-suspends, and the trial fully **expires ~2026-06-12** → resources torn down. Fix: upgrade to PAYG (AB#2/AB#5). This is a survival gate, not a deploy-time error.
 
 <!-- gap: no implementation.md journal exists for Comms; troubleshooting is sourced from DEPLOY.md notes + code (Program.cs, TelegramWebhookController.cs, TelegramWebhookRegistrar.cs) rather than a captured-gotchas log. Add real incidents here after first live deploy. -->
 
 ## 6. First-time setup (cold start)
 
 From "nothing provisioned" to a verified deploy:
-1. Clear Section 1 prerequisites #1 (PAYG) and #2 (rotated token) — these are user-gated and external to this repo.
+1. Clear Section 1 #2 (rotated token — hard gate). For #1 (PAYG): required only for a *persisting* deploy; a throwaway live-verify can run on the free trial (it provisions clean) and be torn down. Both are user-gated.
 2. `az login`; `az account set --subscription 077f269d-223b-4d96-a8ba-77a83ff497b4` (DEPLOY.md §1).
 3. Create resource group `comms-prod-rg` in `eastus` if absent (DEPLOY.md §2).
 4. (Pipeline route only) create the ADO service connection with Contributor + UAA (DEPLOY.md §3).
@@ -148,14 +148,36 @@ From "nothing provisioned" to a verified deploy:
 
 ## 7. Cost monitoring
 
-ACA + supporting resources are **billable and require PAYG** (Section 1 #1). Billable footprint: Container Apps (consumption — scale-to-1 min replica, so a small always-on floor), ACR Basic, Log Analytics (30-day retention), Storage Account (LRS + 5 GiB file share), Application Insights, Key Vault (standard).
+**Keeping this under ~$10/month is a config choice, not a hope.** Estimated PAYG monthly cost (East US, order-of-magnitude — verify against the live bill):
 
-Monitor monthly:
+| Resource | As-shipped (min-1 always-on) | With scale-to-zero | Note |
+|----------|------------------------------|--------------------|------|
+| Container App (0.5 vCPU / 1 GiB) | **~$25–35** | **~$0–2** | THE cost driver. `minReplicas:1` runs 24/7; the monthly free grant covers only a fraction. |
+| ACR Basic | ~$5 (flat) | ~$5 (flat) | Fixed floor for a private registry, unless you delete ACR between deploys or use a public image. |
+| Storage (LRS + 5 GiB share) | <$1 | <$1 | Negligible. |
+| Log Analytics + App Insights | ~$0–2 | ~$0–2 | First ~5 GB/mo ~free; low volume. Cut retention to reduce. |
+| Key Vault, identity, role assignments | ~$0 | ~$0 | Per-operation pennies. |
+| **Total** | **~$30–40/mo** | **~$6–8/mo** | |
+
+**To hit a <$10 target, two levers:**
+1. **Scale the Container App to zero** — change `minReplicas: 1` → `0` in `DevOps/Bicep/main.bicep` (the scale block). Idle cost drops to ~$0; you pay only when traffic arrives. Webhook mode wakes the app on Telegram's HTTP push (delivery is retried, and `setWebhook` is durable), so approvals still work — the tradeoff is a few-seconds cold start on the first request after idle. This single change takes the bill from ~$30 to ~$6–8 (essentially just the ACR floor).
+2. **Tear down between uses** — `az group delete --name comms-prod-rg` (Section 8.1) → **$0**, redeploy (~10–15 min) when needed. Best if the service is only needed intermittently.
+
+**Cost control (PAYG removes the free trial's auto-suspend safety net — this matters):** set an Azure budget with email alerts so overruns warn you instead of surprising you:
+```bash
+az consumption budget create --budget-name comms-cap --amount 10 --time-grain Monthly \
+  --category Cost --resource-group comms-prod-rg \
+  --start-date <YYYY-MM-01> --end-date <YYYY-12-31>
+# add 50/80/100% alert thresholds + your email via the portal or --notifications
+```
+A budget *alerts*; it does not *stop* spend. For a hard stop, wire the budget's Action Group to a Logic App / Function that runs `az containerapp update --min-replicas 0` (or deletes the RG) at 100% — optional; scale-to-zero + the alert is usually enough at this size.
+
+Monitor actual spend monthly:
 ```bash
 az consumption usage list --start-date <YYYY-MM-01> --end-date <YYYY-MM-DD> \
   --query "[?contains(instanceName,'comms')].{name:instanceName, cost:pretaxCost}" -o table
 ```
-<!-- gap: no captured budget figure. Set an Azure budget alert on comms-prod-rg after first full billing cycle; record the observed monthly cost here. The min-1-replica Container App is the dominant always-on line item. -->
+<!-- gap: estimates are list-price order-of-magnitude; record the first real monthly bill here. -->
 
 ## 8. Reset / disaster recovery
 
@@ -216,7 +238,7 @@ Roll back by pointing traffic at the last-good revision (`az containerapp ingres
 **9.4 Key dates**
 | Date | Event |
 |------|-------|
-| 2026-06-12 | Azure → PAYG upgrade (AB#2/AB#5) — unblocks this deploy |
+| 2026-06-12 | Free trial expires → upgrade to PAYG (AB#2/AB#5) or the subscription is disabled + resources torn down (does NOT block provisioning) |
 | +90 days from first rotation | Bot-token rotation cadence (AB#330) |
 
 ## 10. Glossary
@@ -230,7 +252,7 @@ Roll back by pointing traffic at the last-good revision (`az containerapp ingres
 | FQDN | Fully-Qualified Domain Name — the Container App's public hostname |
 | WAL | Write-Ahead Logging — SQLite journal mode required over SMB |
 | HITL | Human-In-The-Loop — the approval pattern Comms implements |
-| PAYG | Pay-As-You-Go — the Azure subscription tier required for ACA |
+| PAYG | Pay-As-You-Go — Azure tier needed for the deploy to *persist* (the free trial provisions ACA fine but suspends on its spending limit / expires). Note: PAYG removes the trial's auto-suspend safety net — use a budget alert (§7). |
 
 ## 11. Where to ask for help
 
