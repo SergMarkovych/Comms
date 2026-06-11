@@ -4,8 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Comms.App.Controllers
 {
-    // TODO: protect endpoints once an authentication scheme is wired in `ServiceExtensions.cs`.
-    //       Then add `[Microsoft.AspNetCore.Authorization.Authorize]` here (or per-action).
     [ApiController]
     [Route("api/[controller]")]
     public class SampleController(ISampleFacade sampleFacade) : ControllerBase
