@@ -1,0 +1,247 @@
+---
+status: active
+app: Comms
+feature: deploy-to-azure-container-apps
+created: 2026-06-11
+last-updated: 2026-06-11
+purpose: master runbook — read this first. Single source of truth for provisioning, deploying, and live-verifying CommsApp on Azure Container Apps (AB#327). Operational wrapper around DEPLOY.md.
+audience: future-self or any agent/human handed this repo cold
+---
+
+# CommsApp Deployment Runbook (Azure Container Apps) — AB#327
+
+> **This runbook is the operational manual. `DevOps/DEPLOY.md` is the procedural step source.**
+> The 11 raw deploy steps live in DEPLOY.md and are not restated here. This document adds
+> what DEPLOY.md does not carry: the hard gating dependency, the pre-flight, the cross-task
+> token-rotation constraint, acceptance criteria, troubleshooting, recovery, cost, and a
+> reference table. Run Section 1 → 2, then execute DEPLOY.md, then Section 3.
+
+## 0. What this is
+
+CommsApp is a config-driven multi-channel comms service (HITL approvals over Telegram). AB#327 provisions its Azure footprint and deploys it to **Azure Container Apps** (ACA), then live-verifies that the Telegram webhook is registered and answering. The full IaC + pipelines already exist:
+
+```
+Comms/
+├─ CommsApp/                     # the runnable ASP.NET (net10.0) service; listens :8080 in-container
+│  ├─ Dockerfile                 # cloud-built via `az acr build` (no local Docker)
+│  └─ Controllers/TelegramWebhookController.cs   # POST /webhook/telegram/{channelId}
+├─ DevOps/
+│  ├─ Bicep/main.bicep           # complete ACA stack (ACR, KV, env, app, storage, LA, AppInsights)
+│  ├─ Bicep/parameters.prod.json # 2 placeholders to fill: telegramChatId, telegramWebhookUrl
+│  ├─ BuildPipelines/azure-pipelines.yml   # CI: build/test/pack/publish
+│  ├─ ReleasePipelines/release.yml         # CD: deploy bicep → acr build → containerapp update
+│  ├─ DEPLOY.md                  # the 11-step procedural guide (canonical step source)
+│  └─ RUNBOOK.md                 # this file
+└─ docs/adr/0005-app-service-to-container-apps.md   # why ACA
+```
+
+ADO area path: `Apps\Comms`. Tracking item: **AB#327**.
+
+## 1. Prerequisites (manual / blocking — cannot start without these)
+
+| # | Step | One-time? | Blocking? | Status |
+|---|------|-----------|-----------|--------|
+| 1 | **Azure subscription on Pay-As-You-Go** — free-trial quota blocks Container Apps provisioning. This is the gate. | one-time | **HARD GATE** | ⚪ pending — see **AB#2 / AB#5** (due 2026-06-12) |
+| 2 | **Rotated Telegram bot token** — the prod KV `Telegram--BotToken` MUST be the NEW token from the rotation, never the history-leaked dev token. | one-time | **HARD GATE** | ⚪ pending — see **AB#330** |
+| 3 | Azure CLI ≥ 2.60 with `az bicep install` | one-time per machine | yes | verify: `az version` |
+| 4 | ADO service connection (`comms-prod-azure`) scoped to `comms-prod-rg`, with **Contributor + User Access Administrator** (UAA needed because Bicep creates role assignments) | one-time | yes (only if deploying via pipeline) | DEPLOY.md §3 |
+| 5 | Approver Telegram chat id (for `telegramChatId` param) | one-time | yes | ⚪ supply at DEPLOY.md §9 |
+| 6 | A strong random `Telegram--WebhookSecretToken` (the ONLY authenticator on the public webhook endpoint) | one-time | yes | generate at DEPLOY.md §7 |
+
+> **Do not start the deploy until #1 and #2 are both cleared.** #1 makes provisioning physically possible; #2 prevents re-publishing a leaked secret into prod. Both are tracked separately and are user-gated (Azure billing + secret rotation).
+
+## 2. Quick path (execute once prerequisites clear)
+
+Two ways to run the deploy; both produce the same result.
+
+**A. Manual (recommended for first deploy — full visibility):** follow `DevOps/DEPLOY.md` steps 1→11 in order. It is idempotent on re-run. Expected order constraint: the Container App's first revision reports a pull error until the image is pushed (DEPLOY.md §5 note) — this is normal.
+
+**B. Pipeline (for repeat deploys):** `DevOps/ReleasePipelines/release.yml`. Before first run, fill the owner parameters (currently placeholders): `azureServiceConnection`, `subscriptionId` (`077f269d-223b-4d96-a8ba-77a83ff497b4`), `acrName` (`commsprodacr`), `imageTag`, `location` (`eastus`). The pipeline runs: deploy Bicep → `az acr build` → `az containerapp update`.
+
+There is **no single one-shot script** — deployment interleaves a manual KV-secret-set and a param fill-in (FQDN is only known after the first deploy). The minimum cold sequence is DEPLOY.md §1–§11. <!-- gap: no setup-all.ps1 orchestrator exists; sequence is manual by design because FQDN→webhook-URL is a two-pass dependency -->
+
+## 3. Verification (acceptance criteria for AB#327)
+
+AB#327 is **done** only when all of the following pass.
+
+**3.1 Infra provisioned** — confirm each resource from the Section 9 table exists:
+```bash
+az resource list --resource-group comms-prod-rg -o table
+```
+
+**3.2 KV secrets are real (not placeholders)** — all four must be set:
+```bash
+for s in Comms--SigningKey Telegram--BotToken Comms--ApiKey Telegram--WebhookSecretToken; do
+  az keyvault secret show --vault-name comms-prod-kv --name $s --query "attributes.enabled" -o tsv
+done
+```
+Bicep seeds these with placeholder values; if any still equals its placeholder, the app will 401 or fail to register.
+
+**3.3 Container App running:**
+```bash
+az containerapp revision list --name comms-prod-app --resource-group comms-prod-rg \
+  --query "[0].{name:name, active:properties.active, running:properties.runningState}" -o table
+```
+Expect `active=true`, `runningState=Running`.
+
+**3.4 Health endpoint:**
+```bash
+curl -i https://<containerAppFqdn>/health     # expect HTTP 200
+```
+
+**3.5 Webhook registered with Telegram** (the app self-registers on startup — `TelegramWebhookRegistrar`):
+```bash
+curl "https://api.telegram.org/bot<ROTATED_BOT_TOKEN>/getWebhookInfo"
+```
+Expect `result.url = https://<fqdn>/webhook/telegram/telegram` and `pending_update_count` low/zero.
+
+**3.6 End-to-end smoke (the real acceptance test):** trigger an approval through CommsApp (or send the bot a message that produces a confirm/deny inline keyboard), press a button in Telegram, and confirm the callback is processed — check logs for `Registered Telegram webhook for channel` and the pending-request row resolving:
+```bash
+az containerapp logs show --name comms-prod-app --resource-group comms-prod-rg --follow
+```
+
+## 4. Ongoing operations
+
+| Cadence | Activity | Command / reference |
+|---------|----------|---------------------|
+| **2026-06-12 (CRITICAL)** | Azure subscription → PAYG. Until done, ACA provisioning is blocked. | AB#2 / AB#5 |
+| Per release | Build + push new image tag, redeploy | DEPLOY.md §6 (`az acr build` with incremented tag) + §9 redeploy |
+| On secret rotation | Re-`az keyvault secret set` then restart revision | DEPLOY.md §7 |
+| Bot-token rotation (≥ every 90 days from last rotation, or on suspected leak) | Rotate via @BotFather → update `Telegram--BotToken` in KV → restart → re-verify §3.5 | AB#330 establishes the first rotation |
+| On FQDN change (rare) | Update `telegramWebhookUrl` param → redeploy (app re-registers) | DEPLOY.md §9 |
+
+## 5. Troubleshooting
+
+**5.1 Container App first revision shows `ImagePullBackOff` / pull error.**
+Cause: Bicep creates the Container App resource before the image exists in ACR (ordering constraint). Fix: complete DEPLOY.md §6 (`az acr build`), then the revision pulls on next restart/redeploy. Expected on first deploy — not a real failure. (DEPLOY.md §5 note, §"Deployment ordering note".)
+
+**5.2 Webhook returns 401 / Telegram shows no registered URL.**
+Cause: one of the four telegram config values is missing — `BotToken`, `WebhookSecretToken` (KV secrets), or `ChatId`, `WebhookUrl` (params). The channel silently fails to register if any is absent. Fix: confirm all four (DEPLOY.md §7 mapping table + §9), restart the revision, re-check §3.5.
+
+**5.3 Webhook secret-token mismatch after a manual `setWebhook`.**
+Cause: manually calling Telegram `setWebhook` races the app's own `TelegramWebhookRegistrar` and can desync the secret token, breaking the constant-time 401 check on the public endpoint. Fix: **never** call `setWebhook` by hand — let the app register from config (DEPLOY.md §9 warning). If desynced, restart the revision to re-register.
+
+**5.4 Bicep deploy fails on storage account name.**
+Cause: storage account names are globally unique; `commsprodstore` may be taken. Fix: change `storageAccountName` in `parameters.prod.json`, re-run what-if + deploy (DEPLOY.md §"Storage account name uniqueness").
+
+**5.5 SQLite errors / DB locked over the Azure Files mount.**
+Cause: SMB share + SQLite needs WAL. Already handled — `Program.cs` sets `PRAGMA journal_mode=WAL` on first open (guarded by `Database.IsSqlite()`); WAL side-car files land on the share. No action unless WAL files are missing, which indicates the pragma didn't run (check startup logs). (DEPLOY.md §11.)
+
+**5.6 Provisioning blocked / quota error on Container Apps.**
+Cause: subscription still on free trial. Fix: clear AB#2/AB#5 (PAYG upgrade) first — this is the Section 1 hard gate, not a transient error.
+
+<!-- gap: no implementation.md journal exists for Comms; troubleshooting is sourced from DEPLOY.md notes + code (Program.cs, TelegramWebhookController.cs, TelegramWebhookRegistrar.cs) rather than a captured-gotchas log. Add real incidents here after first live deploy. -->
+
+## 6. First-time setup (cold start)
+
+From "nothing provisioned" to a verified deploy:
+1. Clear Section 1 prerequisites #1 (PAYG) and #2 (rotated token) — these are user-gated and external to this repo.
+2. `az login`; `az account set --subscription 077f269d-223b-4d96-a8ba-77a83ff497b4` (DEPLOY.md §1).
+3. Create resource group `comms-prod-rg` in `eastus` if absent (DEPLOY.md §2).
+4. (Pipeline route only) create the ADO service connection with Contributor + UAA (DEPLOY.md §3).
+5. Validate Bicep with `what-if`; confirm no unintended deletions (DEPLOY.md §4).
+6. Deploy Bicep (DEPLOY.md §5) → note `acrLoginServer`, `keyVaultUri`, `containerAppFqdn` outputs.
+7. `az acr build` the image (DEPLOY.md §6).
+8. Set the four KV secrets — use the **rotated** bot token (DEPLOY.md §7), restart revision.
+9. Read the FQDN (DEPLOY.md §8); set `telegramChatId` + `telegramWebhookUrl=https://<fqdn>/webhook/telegram/telegram` in `parameters.prod.json` (DEPLOY.md §9); redeploy.
+10. Run all of Section 3 acceptance checks.
+
+## 7. Cost monitoring
+
+ACA + supporting resources are **billable and require PAYG** (Section 1 #1). Billable footprint: Container Apps (consumption — scale-to-1 min replica, so a small always-on floor), ACR Basic, Log Analytics (30-day retention), Storage Account (LRS + 5 GiB file share), Application Insights, Key Vault (standard).
+
+Monitor monthly:
+```bash
+az consumption usage list --start-date <YYYY-MM-01> --end-date <YYYY-MM-DD> \
+  --query "[?contains(instanceName,'comms')].{name:instanceName, cost:pretaxCost}" -o table
+```
+<!-- gap: no captured budget figure. Set an Azure budget alert on comms-prod-rg after first full billing cycle; record the observed monthly cost here. The min-1-replica Container App is the dominant always-on line item. -->
+
+## 8. Reset / disaster recovery
+
+**8.1 Start completely over (full teardown):**
+```bash
+az group delete --name comms-prod-rg --yes --no-wait
+```
+Deletes all Section 9 resources. KV has 7-day soft-delete — purge explicitly if you need the name back immediately:
+```bash
+az keyvault purge --name comms-prod-kv
+```
+Then re-run Section 6. Expected duration: teardown ~3–5 min; full re-provision ~10–15 min.
+
+**8.2 Secrets lost / KV recreated:** re-run DEPLOY.md §7 with the four values (signing key, rotated bot token, api key, webhook secret token), restart the revision. The signing key being regenerated invalidates any in-flight correlation tokens — acceptable on a cold restart.
+
+**8.3 Service degraded:** scale checks — confirm replica count and recent revision health:
+```bash
+az containerapp revision list --name comms-prod-app --resource-group comms-prod-rg -o table
+az containerapp update --name comms-prod-app --resource-group comms-prod-rg --min-replicas 1 --max-replicas 1
+```
+Roll back by pointing traffic at the last-good revision (`az containerapp ingress traffic set`).
+
+## 9. Reference
+
+**9.1 Azure**
+| Item | Value |
+|------|-------|
+| Subscription id | `077f269d-223b-4d96-a8ba-77a83ff497b4` |
+| Resource group (prod) | `comms-prod-rg` |
+| Region | `eastus` |
+| Container App | `comms-prod-app` (1 replica, ingress :8080 external, HTTPS-only) |
+| Container Apps env | `comms-prod-env` |
+| ACR | `commsprodacr` (Basic, login server `commsprodacr.azurecr.io`) |
+| Key Vault | `comms-prod-kv` (RBAC, 7-day soft-delete) |
+| Managed identity (UAMI) | `comms-prod-id` (AcrPull + KV Secrets User) |
+| Storage / file share | `commsprodstore` / `comms-data` (5 GiB SMB, mounted `/mnt/comms-data`) |
+| Log Analytics / App Insights | `comms-prod-logs` / `comms-prod-appi` |
+| Container App FQDN | ⚪ known only after first deploy — capture here |
+| Image | `commsprodacr.azurecr.io/commsapp:v1.1.0` |
+
+**9.2 App routes & config**
+| Item | Value |
+|------|-------|
+| Health | `GET /health` (open, no auth) |
+| Webhook | `POST /webhook/telegram/telegram` (route `/webhook/telegram/{channelId}`, `channelId=telegram`) |
+| Webhook auth | header `X-Telegram-Bot-Api-Secret-Token`, constant-time compare |
+| API gate | `/api/comms/*` requires `X-Comms-Api-Key` when `Comms:ApiKey` set |
+| In-container listen | `http://+:8080` (`ASPNETCORE_URLS`) |
+
+**9.3 KV secret → app config mapping** (`--` → `__`)
+| Key Vault secret | App config key |
+|------------------|----------------|
+| `Comms--SigningKey` | `Comms__SigningKey` |
+| `Telegram--BotToken` | `Comms__Channels__telegram__Settings__BotToken` |
+| `Comms--ApiKey` | `Comms__ApiKey` |
+| `Telegram--WebhookSecretToken` | `Comms__Channels__telegram__Settings__WebhookSecretToken` |
+
+**9.4 Key dates**
+| Date | Event |
+|------|-------|
+| 2026-06-12 | Azure → PAYG upgrade (AB#2/AB#5) — unblocks this deploy |
+| +90 days from first rotation | Bot-token rotation cadence (AB#330) |
+
+## 10. Glossary
+
+| Term | Meaning |
+|------|---------|
+| ACA | Azure Container Apps — serverless container hosting |
+| ACR | Azure Container Registry — image store |
+| UAMI | User-Assigned Managed Identity — passwordless Azure identity for ACR pull + KV access |
+| KV | Azure Key Vault — secret store |
+| FQDN | Fully-Qualified Domain Name — the Container App's public hostname |
+| WAL | Write-Ahead Logging — SQLite journal mode required over SMB |
+| HITL | Human-In-The-Loop — the approval pattern Comms implements |
+| PAYG | Pay-As-You-Go — the Azure subscription tier required for ACA |
+
+## 11. Where to ask for help
+
+| Symptom area | Resource |
+|--------------|----------|
+| Container Apps deploy / scaling | https://learn.microsoft.com/azure/container-apps/ |
+| ACR build / push | https://learn.microsoft.com/azure/container-registry/ |
+| Key Vault references in ACA | https://learn.microsoft.com/azure/container-apps/manage-secrets |
+| Telegram webhook / getWebhookInfo | https://core.telegram.org/bots/api#setwebhook |
+| ADO service connections | https://learn.microsoft.com/azure/devops/pipelines/library/service-endpoints |
+
+## 12. Skills / workflow trace
+
+Produced via `/claim-task` (AB#327 local claim) → `Explore` agent (repo deploy-artifact map) → `/create-runbook`. Sourced from `DevOps/DEPLOY.md`, `DevOps/Bicep/main.bicep`, `docs/adr/0005-app-service-to-container-apps.md`, and the app code (`Program.cs`, `Controllers/TelegramWebhookController.cs`, `Channels/Telegram/TelegramWebhookRegistrar.cs`). Improvements → `D:/Git/.claude/evolution/`.
