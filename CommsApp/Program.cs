@@ -3,6 +3,7 @@ using Comms.App.Data.Inbox;
 using Comms.App.Data.Requests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace CommsApp
 {
@@ -16,6 +17,8 @@ namespace CommsApp
             {
                 var services = scope.ServiceProvider;
                 var context = services.GetService<CommsContext>();
+                var loggerFactory = services.GetRequiredService<ILoggerFactory>();
+                var schemaLogger = loggerFactory.CreateLogger("SqliteSchemaReconciler");
 
                 // Uncomment once ConnectionStrings:Default is set and the first migration exists.
                 // Left commented so the freshly scaffolded app boots without a real SQL connection.
@@ -32,6 +35,8 @@ namespace CommsApp
                 if (pendingContext is not null && pendingContext.Database.IsSqlite())
                 {
                     pendingContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                    SqliteSchemaReconciler.EnsureModelColumns(
+                        pendingContext, typeof(PendingRequestRow), schemaLogger);
                 }
 
                 // The durable inbox store (Sqlite/Shared) likewise has no migrations; create its
@@ -46,7 +51,8 @@ namespace CommsApp
                     if (inboxContext.Database.IsSqlite())
                     {
                         inboxContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
-                        InboxSchemaUpgrade.EnsureMessageThreadIdColumn(inboxContext.Database);
+                        SqliteSchemaReconciler.EnsureModelColumns(
+                            inboxContext, typeof(InboxRow), schemaLogger);
                     }
                 }
             }
