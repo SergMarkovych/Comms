@@ -347,7 +347,12 @@ resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
         }
       ]
       scale: {
-        minReplicas: 1
+        // min 0 = scale-to-zero: ~$0 idle compute, the app wakes on Telegram's webhook push
+        // (delivery is retried; setWebhook is durable) and on the consumer's long-poll. Tradeoff:
+        // a few-seconds cold start on the first request after idle — fine for HITL approvals.
+        // max MUST stay 1: the SQLite pending-request store lives on a single Azure Files mount and
+        // is single-writer (WAL); a second replica would corrupt it. Do not raise maxReplicas.
+        minReplicas: 0
         maxReplicas: 1
       }
     }

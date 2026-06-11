@@ -148,19 +148,21 @@ From "nothing provisioned" to a verified deploy:
 
 ## 7. Cost monitoring
 
-**Keeping this under ~$10/month is a config choice, not a hope.** Estimated PAYG monthly cost (East US, order-of-magnitude — verify against the live bill):
+**Keeping this under ~$10/month is a config choice, not a hope.** Monthly cost computed from the **live Azure Retail Prices API** (East US, 2026-06-11), 730 hrs/mo, free grant 180k vCPU-s + 360k GiB-s/mo:
 
-| Resource | As-shipped (min-1 always-on) | With scale-to-zero | Note |
-|----------|------------------------------|--------------------|------|
-| Container App (0.5 vCPU / 1 GiB) | **~$25–35** | **~$0–2** | THE cost driver. `minReplicas:1` runs 24/7; the monthly free grant covers only a fraction. |
-| ACR Basic | ~$5 (flat) | ~$5 (flat) | Fixed floor for a private registry, unless you delete ACR between deploys or use a public image. |
+| Resource | As-shipped (min-1 always-on, idle) | With scale-to-zero | Note |
+|----------|------------------------------------|--------------------|------|
+| Container App (0.5 vCPU / 1 GiB) | **~$10** | **~$0** | Idle min-1 bills at the **idle** vCPU rate ($3e-6/s, not the $2.4e-5 active rate): vCPU ~$3.4 + memory ~$6.8 after the free grant. Memory costs the same idle or active. |
+| ACR Basic | **~$5** ($0.1666/day) | **~$5** | Fixed floor for a private registry — the dominant cost under scale-to-zero. Remove only by deleting ACR between deploys or using a public image. |
 | Storage (LRS + 5 GiB share) | <$1 | <$1 | Negligible. |
 | Log Analytics + App Insights | ~$0–2 | ~$0–2 | First ~5 GB/mo ~free; low volume. Cut retention to reduce. |
 | Key Vault, identity, role assignments | ~$0 | ~$0 | Per-operation pennies. |
-| **Total** | **~$30–40/mo** | **~$6–8/mo** | |
+| **Total** | **~$15/mo** | **~$5/mo** | |
+
+(Rates: vCPU active $2.4e-5/s, vCPU idle $3e-6/s, memory $3e-6/GiB-s either state, requests $0.40/1M, ACR Basic $0.1666/day. List price; verify against the first real bill.)
 
 **To hit a <$10 target, two levers:**
-1. **Scale the Container App to zero** — change `minReplicas: 1` → `0` in `DevOps/Bicep/main.bicep` (the scale block). Idle cost drops to ~$0; you pay only when traffic arrives. Webhook mode wakes the app on Telegram's HTTP push (delivery is retried, and `setWebhook` is durable), so approvals still work — the tradeoff is a few-seconds cold start on the first request after idle. This single change takes the bill from ~$30 to ~$6–8 (essentially just the ACR floor).
+1. **Scale the Container App to zero** — `minReplicas: 0` in `DevOps/Bicep/main.bicep` (already set in the scale block; keep `maxReplicas: 1` — SQLite on the single Azure Files mount is single-writer). Idle cost → ~$0; you pay only when traffic arrives. The app wakes on Telegram's webhook push (delivery is retried, `setWebhook` is durable) and on the consumer's long-poll, so approvals still work — tradeoff is a few-seconds cold start on the first request after idle. Takes the bill from ~$15 to **~$5 (just the ACR floor)**. **Caveat (adversarial review):** while scaled to zero the `TimeoutSweeper` background service doesn't run, so a never-answered request's fail-closed `Reject` is recorded on the *next wake*, not exactly at its 5-min deadline (durable state still resolves correctly — only the wall-clock timing slips). Fine for HITL; if a hard timeout ever matters, add an external wake (an ACA scheduled job / Logic App ping) and pin `Comms:Requests:SweepInterval` in `appsettings.Production.json` (currently unset → code default).
 2. **Tear down between uses** — `az group delete --name comms-prod-rg` (Section 8.1) → **$0**, redeploy (~10–15 min) when needed. Best if the service is only needed intermittently.
 
 **Cost control (PAYG removes the free trial's auto-suspend safety net — this matters):** set an Azure budget with email alerts so overruns warn you instead of surprising you:
