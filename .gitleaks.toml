@@ -1,0 +1,17 @@
+title = "Comms gitleaks config"
+
+# Extends the bundled default ruleset, then allowlists the only known false positives:
+# two PUBLIC Azure built-in role-definition GUIDs hard-coded in the Bicep/ARM templates.
+# These are documented constants (learn.microsoft.com/azure/role-based-access-control/built-in-roles),
+# not secrets — the generic-api-key rule flags them because of the high-entropy GUID shape.
+# Allowlisted by exact value so a real secret anywhere else is never masked.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Azure built-in role-definition GUIDs (DevOps/Bicep/main.bicep, main.json) — not secrets"
+regexes = [
+  '''4633458b-17de-408a-b874-0445c86b69e6''', # Key Vault Secrets User
+  '''7f951dda-4ed3-4680-a7ca-43fe172d538d''', # AcrPull
+]
