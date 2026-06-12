@@ -23,6 +23,11 @@ namespace CommsApp
 
         public void ConfigureServices(IServiceCollection services)
         {
+            // Cap request bodies at 1 MB. This is a JSON control plane (notify/approval/topic), so 1 MB
+            // is generous yet far below Kestrel's 30 MB default, shrinking the unauthenticated DoS surface.
+            services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(
+                o => o.Limits.MaxRequestBodySize = 1_048_576);
+
             services.AddProblemDetails();
 
             services.AddExceptionHandler<GlobalExceptionHandler>();

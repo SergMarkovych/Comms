@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Comms.App.Abstractions;
 using Comms.App.Business.Comms;
 using Comms.Dto;
@@ -35,7 +36,7 @@ namespace Comms.App.Controllers
         }
 
         [HttpGet("requests/{id}/answer")]
-        public async Task<IActionResult> GetAnswer(Guid id, [FromQuery] int? wait)
+        public async Task<IActionResult> GetAnswer(Guid id, [FromQuery][Range(0, int.MaxValue)] int? wait)
         {
             var result = await commsFacade.AwaitAnswer(id, ClampWait(wait)).ConfigureAwait(false);
 

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Comms.App.Abstractions;
 using Microsoft.AspNetCore.Mvc;
 
@@ -19,7 +20,7 @@ namespace Comms.App.Controllers
         [HttpGet]
         public async Task<IActionResult> Poll(
             [FromQuery] string after,
-            [FromQuery] int? wait,
+            [FromQuery][Range(0, int.MaxValue)] int? wait,
             CancellationToken ct)
         {
             var result = await inbox.PollAsync(after, ClampWait(wait), ct).ConfigureAwait(false);
