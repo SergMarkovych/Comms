@@ -1,5 +1,6 @@
 using Comms.App.DependencyInjection;
 using Comms.App.Middleware;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -68,7 +69,7 @@ namespace CommsApp
 
             services.AddCommsFacade();
 
-            services.AddHealthChecks();
+            services.AddCommsHealthChecks(Configuration);
         }
 
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
@@ -87,6 +88,16 @@ namespace CommsApp
             {
                 endpoints.MapControllers();
                 endpoints.MapHealthChecks(healthPath).AllowAnonymous();
+
+                endpoints.MapHealthChecks($"{healthPath}/live", new HealthCheckOptions
+                {
+                    Predicate = check => check.Tags.Contains("live")
+                }).AllowAnonymous();
+
+                endpoints.MapHealthChecks($"{healthPath}/ready", new HealthCheckOptions
+                {
+                    Predicate = check => check.Tags.Contains("ready")
+                }).AllowAnonymous();
 
                 endpoints.MapGet("/", context =>
                 {

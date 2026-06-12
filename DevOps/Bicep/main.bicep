@@ -325,14 +325,14 @@ resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
             {
               type: 'Liveness'
               httpGet: {
-                path: '/health'
+                path: '/health/live'
                 port: 8080
               }
             }
             {
               type: 'Readiness'
               httpGet: {
-                path: '/health'
+                path: '/health/ready'
                 port: 8080
               }
             }
