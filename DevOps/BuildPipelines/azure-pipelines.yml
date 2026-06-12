@@ -23,6 +23,30 @@ variables:
   packageVersion: '1.0.$(Build.BuildId)'
 
 steps:
+  # Full history so the secret scan covers every pushed commit, not just the tip.
+  - checkout: self
+    fetchDepth: 0
+    displayName: 'Checkout (full history)'
+
+  # Secret scan gates the build before anything else runs. Pinned gitleaks version for
+  # reproducibility; --exit-code 1 fails the build loud on any finding. Allowlist of the
+  # two public Azure role GUIDs lives in .gitleaks.toml (repo root). AB#330.
+  - task: PowerShell@2
+    displayName: 'gitleaks secret scan'
+    inputs:
+      targetType: 'inline'
+      script: |
+        $ErrorActionPreference = 'Stop'
+        $version = '8.30.1'
+        $url = "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_windows_x64.zip"
+        $dir = Join-Path $env:AGENT_TEMPDIRECTORY 'gitleaks'
+        $zip = Join-Path $env:AGENT_TEMPDIRECTORY 'gitleaks.zip'
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        Expand-Archive -Path $zip -DestinationPath $dir -Force
+        $exe = Join-Path $dir 'gitleaks.exe'
+        & $exe git "$(Build.SourcesDirectory)" --config "$(Build.SourcesDirectory)/.gitleaks.toml" --redact --exit-code 1 --no-banner
+        if ($LASTEXITCODE -ne 0) { Write-Error "gitleaks found potential secrets (exit $LASTEXITCODE)"; exit 1 }
+
   - task: UseDotNet@2
     displayName: 'Use .NET 10 SDK'
     inputs:
