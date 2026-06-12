@@ -23,16 +23,10 @@ namespace Comms.App.Authentication
 
             if (configuredKey.Length == 0)
             {
-                // WHY: a fallback authorization policy 401s an unauthenticated request, which would
-                // invert the long-standing "unconfigured key => open for local dev" contract. When the
-                // key is unset AND this is a non-Production dev host (the only place that flag is set;
-                // Production with an empty key throws at startup), authenticate a synthetic principal so
-                // the fallback policy passes. This dev-open path can never reach Production.
-                if (Options.DevOpenWhenUnconfigured)
-                {
-                    return Task.FromResult(AuthenticateResult.Success(BuildTicket("ApiKey-DevOpen")));
-                }
-
+                // Unconfigured key => fail closed. NoResult authenticates nobody, so the fallback policy
+                // 401s every gated request until an operator sets Comms:ApiKey. The control plane carries
+                // the owner's private goal/answer/control messages, so an unconfigured gate must never
+                // pass them through (AB#472/457). Holds in every environment, dev included.
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 

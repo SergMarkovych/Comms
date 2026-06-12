@@ -3,7 +3,6 @@ using Comms.Types.Configurations;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Comms.App.DependencyInjection;
@@ -12,19 +11,14 @@ public static partial class ServicesExtensions
 {
     public static void AddCommsAuthentication(
         this IServiceCollection services,
-        IConfiguration configuration,
-        IHostEnvironment environment)
+        IConfiguration configuration)
     {
         var auth = new AuthSettings();
         configuration.GetSection(AuthSettings.SectionName).Bind(auth);
 
         var apiKey = configuration["Comms:ApiKey"] ?? string.Empty;
-        var isProduction = environment.IsProduction();
 
-        AuthConfigValidator.Validate(auth, apiKey, isProduction);
-
-        var devOpenWhenUnconfigured =
-            auth.Mode == AuthMode.ApiKey && apiKey.Length == 0 && !isProduction;
+        AuthConfigValidator.Validate(auth);
 
         var schemes = SchemesFor(auth.Mode);
         var defaultScheme = schemes[0];
@@ -38,7 +32,6 @@ public static partial class ServicesExtensions
                 options =>
                 {
                     options.ConfiguredApiKey = apiKey;
-                    options.DevOpenWhenUnconfigured = devOpenWhenUnconfigured;
                 });
         }
 

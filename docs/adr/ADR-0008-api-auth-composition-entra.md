@@ -10,11 +10,12 @@
   (AB#327) and the Bicep UAMI + Key Vault wiring (`DevOps/Bicep/main.bicep`).
 
 ## Context
-The Comms HTTP API (`/api/comms/*`) is guarded today by a single **opt-in shared-secret gate**: a
-custom `ApiKeyAuthenticationMiddleware` mounted via `UseWhen` over `/api/comms`
-(`Startup.cs:84-86`), constant-time `X-Comms-Api-Key` compare, 401-before-action, empty key ⇒ gate
-off for local dev. `AddAuthorization()` + `UseAuthorization()` are wired (`Startup.cs:52,88`) but,
-with **no scheme and no `[Authorize]`**, are currently a no-op — the API key is the only real gate.
+The Comms HTTP API (`/api/comms/*`) is guarded today by a single **fail-closed shared-secret gate**: a
+custom `ApiKeyAuthenticationMiddleware` mounted via `UseWhen` over `/api/comms`, constant-time
+`X-Comms-Api-Key` compare, 401-before-action; an **unset** `Comms:ApiKey` **rejects** every
+`/api/comms` request (AB#472/457 — the control plane carries private owner messages). `AddAuthorization()`
++ `UseAuthorization()` are wired but, with **no scheme and no `[Authorize]`**, are currently a no-op —
+the API key middleware is the only real gate, and only over `/api/comms` (so `/api/sample` is open).
 12/12 auth tests green (verified 2026-06-11).
 
 Consumers are few and all service-to-service: AQueenApp's `CommsApprovalGate` via the `CommsHelper`
@@ -55,7 +56,7 @@ the API-key scheme is **not** removed at `Mode=Entra` cutover until that consume
 
 1. **Convert the API-key check from a `UseWhen` middleware into a proper `AuthenticationHandler`**
    (scheme `"ApiKey"`), preserving its exact contract (constant-time compare, 401, empty-key ⇒
-   handler not registered / no-challenge for dev). The 5 behavioral assertions in
+   fail-closed). The behavioral assertions in
    `ApiKeyAuthenticationMiddlewareTests` migrate to handler tests unchanged in meaning.
 2. **Register JWT bearer** (`AddJwtBearer`, scheme `"Bearer"`) reading
    `Comms:Auth:Entra:Authority` + `Comms:Auth:Entra:Audience` from config (Key Vault in prod).
@@ -69,11 +70,14 @@ the API-key scheme is **not** removed at `Mode=Entra` cutover until that consume
    - `Comms:Auth:Mode = Both` — **migration window**: accept either, **log a warning** each startup
      that it is transitional (so it can't silently become permanent).
 
-   **Empty-key / unconfigured behavior (was the back-compat trap):** under a fallback policy, an empty
-   key with no scheme registered would 401 — the opposite of today's pass-through. Resolve explicitly:
-   in **non-Production** with `Mode=ApiKey` and an empty key, register a permissive dev scheme (or omit
-   the fallback policy) so local dev + the existing "unconfigured ⇒ open" test contract still hold; in
-   **Production**, empty key ⇒ **throw** (see Fail-closed). The empty-key-open path is **dev-only**.
+   **Empty-key / unconfigured behavior — fail closed (aligns with AB#472/457):** `master` already
+   decided an unset `Comms:ApiKey` must **reject** every `/api/comms` request (the control plane carries
+   the owner's private goal/answer/control messages, so an unconfigured gate must never pass them
+   through). The fallback-policy model preserves that intent **more strictly**: the ApiKey handler
+   returns `NoResult` when the key is unset ⇒ no scheme authenticates ⇒ the fallback policy 401s every
+   gated route, in **every** environment (dev included). There is **no dev-open path** — local dev
+   simply sets `Comms:ApiKey` (the Development config already does). This replaced an earlier draft that
+   wrongly preserved the pre-AB#472 "unconfigured ⇒ open" pass-through.
 4. **Explicit per-route posture (fallback closes everything; exceptions are explicit):**
    - `/health`, `/webhook/telegram/*` → `[AllowAnonymous]` (webhook keeps its own constant-time
      `X-Telegram-Bot-Api-Secret-Token` gate, verified before body read, `TelegramWebhookController.cs:27-39`).
@@ -96,14 +100,17 @@ the API-key scheme is **not** removed at `Mode=Entra` cutover until that consume
    (Azure.Identity / MSAL) and send `Authorization: Bearer` — a client-side change in scope for the
    build task (or a paired client sub-task).
 
-### Fail-closed (non-negotiable — auth config crashes startup on a bad value)
-Per the project rule that safety/auth config must fail loud, never default-off:
-- `Mode = Entra` or `Both` with `Authority`/`Audience` empty ⇒ **throw at startup**. Never silently
+### Fail-closed (non-negotiable)
+Two complementary mechanisms; the choice between startup-throw and runtime-401 follows whether the
+misconfig can fail *safely* at runtime:
+- **Startup throw** (a half-configured identity scheme cannot fail safe): `Mode = Entra` or `Both`
+  with `Authority`/`Audience` empty ⇒ **throw at startup**; unknown `Mode` ⇒ **throw**. Never silently
   fall back to open or to ApiKey.
-- In the **Production** environment, `Mode = ApiKey` with an empty key ⇒ **throw** (the dev
-  empty-key-is-off convenience is a fail-open trap in prod; prod supplies the key from Key Vault,
-  already seeded in `main.bicep`). Dev/local keeps empty-key-off.
-- Unknown `Mode` value ⇒ throw (don't default-pick a posture).
+- **Runtime fail-closed** (the safe direction needs no crash): `Mode = ApiKey` with an empty
+  `Comms:ApiKey` ⇒ the handler authenticates nobody ⇒ the fallback policy **401s every gated request**,
+  in every environment. This matches `master`'s AB#472/457 decision — no startup throw, no dev-open.
+  Prod supplies the key from Key Vault (`main.bicep` seed); an operator who forgets gets uniform 401s,
+  never an open gate.
 
 ### Migration sequence (the deprecation path)
 1. Ship the handler/scheme/policy model, `Mode = ApiKey` — zero behavior change.
@@ -131,10 +138,11 @@ Per the project rule that safety/auth config must fail loud, never default-off:
 
 ## Bowtie (load-bearing risk)
 **Knot:** the gate fails **open** — a misconfiguration leaves `/api/comms` reachable with no valid
-credential in prod. **Prevention:** fail-closed startup validation above (throw on Entra-without-
-authority, on prod-ApiKey-without-key, on unknown Mode); the **fallback authorization policy** makes
-every new route closed-by-default (no reliance on remembering `[Authorize]` — the exact failure that
-left `/api/sample` open); a unit test asserting an unauthenticated call is 401 under each Mode. **Plan B:** the webhook's independent secret-token gate is
+credential in prod. **Prevention:** startup validation (throw on Entra/Both-without-
+authority, on unknown Mode) + runtime fail-closed (empty ApiKey ⇒ handler authenticates nobody ⇒
+fallback 401); the **fallback authorization policy** makes every new route closed-by-default (no
+reliance on remembering `[Authorize]` — the exact failure that left `/api/sample` open); a unit test
+asserting an unauthenticated call is 401 under each Mode. **Plan B:** the webhook's independent secret-token gate is
 unaffected; a deploy that fails startup validation never serves traffic (fail-closed = no-serve, the
 safe direction).
 
@@ -143,15 +151,17 @@ Test style follows the repo convention — drive the handler/validation units di
 `DefaultHttpContext` (as `ApiKeyAuthenticationMiddlewareTests.cs:8-10` does), **not** a `TestServer`/
 `WebApplicationFactory` (the project has none). JWT scheme behavior is unit-tested with a self-signed
 token + a test `TokenValidationParameters`; no live tenant.
-- `Mode = ApiKey`: the 5 existing behavioral contracts still hold (401 no-header, 401 wrong-key, pass
-  correct-key, open when unconfigured-**dev**, only the API surface gated via fallback policy).
+- `Mode = ApiKey`: the behavioral contracts hold — NoResult (⇒ 401) on no-header, Fail (⇒ 401) on
+  wrong-key, Success on correct-key, **NoResult (⇒ 401) when unconfigured (fail-closed, every env)**,
+  only non-anonymous routes gated via the fallback policy.
 - `Mode = Entra`: a valid signed test JWT (matching audience+issuer) ⇒ 200; wrong audience / wrong
   issuer / expired ⇒ 401; **API key alone ⇒ 401**.
 - `Mode = Both`: either credential passes; **neither ⇒ 401**; a transitional warning is logged at startup.
 - **Closed-by-default:** a route with no `[Authorize]`/`[AllowAnonymous]` (e.g. `/api/sample`) is 401
   under the fallback policy without a valid credential.
-- **Fail-closed:** `Mode = Entra`/`Both` with empty Authority/Audience ⇒ host **throws** at startup
-  (assert); `Production` + `Mode = ApiKey` + empty key ⇒ throws; unknown `Mode` ⇒ throws.
+- **Fail-closed:** `Mode = Entra`/`Both` with empty Authority/Audience ⇒ validator **throws** (assert);
+  unknown `Mode` ⇒ throws; `Mode = ApiKey` with empty key ⇒ validator does **not** throw but the
+  handler returns NoResult (runtime fail-closed, asserted in the handler tests).
 - **Live (post-deploy, AB#327-adjacent — deferred):** AQueenApp acquires a client-credentials token
   and calls `/api/comms/notify` successfully under `Mode = Both`; then flip `Mode = Entra` and confirm
   an API-key-only call now 401s.

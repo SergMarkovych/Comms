@@ -9,10 +9,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Comms.Tests.Authentication
 {
-    // The opt-in API-key gate is now an AuthenticationHandler (ADR-0008). These tests drive the handler
-    // directly with a DefaultHttpContext (the project has no TestServer) and assert the migrated contract:
+    // The API-key gate is now an AuthenticationHandler (ADR-0008). These tests drive the handler
+    // directly with a DefaultHttpContext (the project has no TestServer) and assert the contract:
     // NoResult on a missing header (so Bearer can still evaluate under Mode=Both), Fail on a wrong key,
-    // Success on the correct key, and dev-open when the key is unconfigured.
+    // Success on the correct key, and NoResult when the key is unconfigured (fail-closed: the fallback
+    // policy then 401s the request, in every environment — AB#472/457).
     [TestClass]
     public class ApiKeyAuthenticationHandlerTests
     {
@@ -22,8 +23,7 @@ namespace Comms.Tests.Authentication
         [TestMethod]
         public async Task KeyConfigured_NoHeader_ReturnsNoResult()
         {
-            var (handler, context) = await BuildAsync(ConfiguredKey, devOpen: false, apiKey: null)
-                .ConfigureAwait(false);
+            var (handler, _) = await BuildAsync(ConfiguredKey, apiKey: null).ConfigureAwait(false);
 
             var result = await handler.AuthenticateAsync().ConfigureAwait(false);
 
@@ -35,7 +35,7 @@ namespace Comms.Tests.Authentication
         [TestMethod]
         public async Task KeyConfigured_WrongHeader_Fails()
         {
-            var (handler, _) = await BuildAsync(ConfiguredKey, devOpen: false, apiKey: "not-the-right-key")
+            var (handler, _) = await BuildAsync(ConfiguredKey, apiKey: "not-the-right-key")
                 .ConfigureAwait(false);
 
             var result = await handler.AuthenticateAsync().ConfigureAwait(false);
@@ -48,8 +48,7 @@ namespace Comms.Tests.Authentication
         [TestMethod]
         public async Task KeyConfigured_CorrectHeader_Succeeds()
         {
-            var (handler, _) = await BuildAsync(ConfiguredKey, devOpen: false, apiKey: ConfiguredKey)
-                .ConfigureAwait(false);
+            var (handler, _) = await BuildAsync(ConfiguredKey, apiKey: ConfiguredKey).ConfigureAwait(false);
 
             var result = await handler.AuthenticateAsync().ConfigureAwait(false);
 
@@ -59,45 +58,40 @@ namespace Comms.Tests.Authentication
                 "A success ticket must carry the auth-type claim.");
         }
 
+        // Fail-closed: an unconfigured key authenticates nobody. The fallback policy then 401s the
+        // request (closed-by-default), so an unconfigured control plane never passes private messages.
         [TestMethod]
-        public async Task NoKeyConfigured_DevOpen_NoHeader_Succeeds_BackCompatRemainsOpen()
+        public async Task NoKeyConfigured_NoHeader_ReturnsNoResult_FailsClosed()
         {
-            var (handler, _) = await BuildAsync(configuredApiKey: string.Empty, devOpen: true, apiKey: null)
-                .ConfigureAwait(false);
-
-            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
-
-            Assert.IsTrue(result.Succeeded,
-                "With no key configured in non-Production dev, the gate stays open (synthetic dev principal).");
-        }
-
-        // The surface-gating intent: the webhook and /health stay reachable. The handler is now a scheme
-        // satisfying a fallback policy; those routes carry [AllowAnonymous] (webhook controller / health
-        // mapping). When the key is unconfigured but devOpen is OFF (e.g. Production path is unreachable
-        // here because it throws at startup), an absent header yields NoResult — the fallback policy then
-        // 401s a gated route, which is the intended closed-by-default posture for non-anonymous surfaces.
-        [TestMethod]
-        public async Task NoKeyConfigured_NotDevOpen_NoHeader_ReturnsNoResult()
-        {
-            var (handler, _) = await BuildAsync(configuredApiKey: string.Empty, devOpen: false, apiKey: null)
+            var (handler, _) = await BuildAsync(configuredApiKey: string.Empty, apiKey: null)
                 .ConfigureAwait(false);
 
             var result = await handler.AuthenticateAsync().ConfigureAwait(false);
 
             Assert.IsTrue(result.None,
-                "Unconfigured + not dev-open must NOT silently authenticate; it yields NoResult.");
-            Assert.IsFalse(result.Succeeded, "Unconfigured + not dev-open must not authenticate.");
+                "An unconfigured key must NOT authenticate; NoResult lets the fallback policy 401.");
+            Assert.IsFalse(result.Succeeded, "An unconfigured key must never authenticate (fail-closed).");
+        }
+
+        // Even a presented header cannot satisfy an unconfigured key — there is nothing to match against.
+        [TestMethod]
+        public async Task NoKeyConfigured_WithHeader_ReturnsNoResult_FailsClosed()
+        {
+            var (handler, _) = await BuildAsync(configuredApiKey: string.Empty, apiKey: "anything")
+                .ConfigureAwait(false);
+
+            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
+
+            Assert.IsFalse(result.Succeeded, "An unconfigured key must never authenticate, even with a header.");
         }
 
         private static async Task<(ApiKeyAuthenticationHandler Handler, HttpContext Context)> BuildAsync(
             string configuredApiKey,
-            bool devOpen,
             string apiKey)
         {
             var options = new ApiKeyAuthenticationSchemeOptions
             {
                 ConfiguredApiKey = configuredApiKey,
-                DevOpenWhenUnconfigured = devOpen,
             };
 
             var monitor = new StaticOptionsMonitor<ApiKeyAuthenticationSchemeOptions>(options);

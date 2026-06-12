@@ -4,7 +4,10 @@ namespace Comms.App.Authentication
 {
     public static class AuthConfigValidator
     {
-        public static void Validate(AuthSettings auth, string apiKey, bool isProduction)
+        // Fail-fast on auth misconfiguration that cannot fail safely at runtime. An empty Comms:ApiKey
+        // under Mode=ApiKey is NOT validated here: it fails closed at runtime (the handler authenticates
+        // nobody, so the fallback policy 401s every gated request), in every environment.
+        public static void Validate(AuthSettings auth)
         {
             if (!Enum.IsDefined(auth.Mode))
             {
@@ -23,14 +26,6 @@ namespace Comms.App.Authentication
                         + "Comms:Auth:Entra:Audience are empty. Both are required for Entra/JWT validation; "
                         + "supply them from configuration or Key Vault.");
                 }
-            }
-
-            if (isProduction && auth.Mode == AuthMode.ApiKey && string.IsNullOrEmpty(apiKey))
-            {
-                throw new InvalidOperationException(
-                    "Comms:Auth:Mode is 'ApiKey' in the Production environment but Comms:ApiKey is empty. "
-                    + "The empty-key dev convenience is a fail-open trap in Production; supply the key "
-                    + "from Key Vault.");
             }
         }
     }

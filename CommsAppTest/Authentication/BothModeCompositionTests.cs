@@ -82,7 +82,6 @@ namespace Comms.Tests.Authentication
             var options = new ApiKeyAuthenticationSchemeOptions
             {
                 ConfiguredApiKey = ConfiguredKey,
-                DevOpenWhenUnconfigured = false,
             };
             var handler = new ApiKeyAuthenticationHandler(
                 new StaticOptionsMonitor<ApiKeyAuthenticationSchemeOptions>(options),

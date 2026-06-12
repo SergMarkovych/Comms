@@ -6,12 +6,8 @@ namespace CommsApp
 {
     public class Startup
     {
-        private readonly IWebHostEnvironment _env;
-
         public Startup(IWebHostEnvironment env)
         {
-            _env = env;
-
             var builder = new ConfigurationBuilder()
                 .SetBasePath(env.ContentRootPath)
                 .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
@@ -49,7 +45,7 @@ namespace CommsApp
 
             services.AddApplicationServices();
 
-            services.AddCommsAuthentication(Configuration, _env);
+            services.AddCommsAuthentication(Configuration);
 
             services.AddDbContexts(Configuration);
 
