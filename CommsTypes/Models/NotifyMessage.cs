@@ -1,7 +1,11 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Comms.Models
 {
     public sealed record NotifyMessage
     {
+        [Required]
+        [StringLength(4096)]
         public required string Text { get; init; }
         public string ChannelId { get; init; }
         public Severity Severity { get; init; } = Severity.Info;
