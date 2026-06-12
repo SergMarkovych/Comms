@@ -3,7 +3,9 @@ using Comms.App.Channels.Telegram;
 using Comms.Types.Configurations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
+using Polly;
 using Telegram.Bot;
 
 namespace Comms.App.DependencyInjection;
@@ -76,11 +78,24 @@ public static partial class ServicesExtensions
         }
     }
 
+    // The per-channel named HttpClient that the keyed ITelegramBotClient is built on. Exposed so the
+    // resilience pipeline can be exercised through IHttpClientFactory in tests at the message-handler
+    // seam (a faked ITelegramBotClient sits above the HttpClient and bypasses the pipeline entirely).
+    internal static string TelegramHttpClientName(string channelId) => $"telegram-{channelId}";
+
     private static void RegisterChannel(
         IServiceCollection services, string channelId, TelegramChannelOptions options)
     {
+        RegisterResilientTelegramHttpClient(services, channelId);
+
         services.AddKeyedSingleton<ITelegramBotClient>(
-            channelId, (_, _) => new TelegramBotClient(options.BotToken));
+            channelId,
+            (sp, _) =>
+            {
+                var httpClient = sp.GetRequiredService<IHttpClientFactory>()
+                    .CreateClient(TelegramHttpClientName(channelId));
+                return new TelegramBotClient(options.BotToken, httpClient);
+            });
 
         services.AddKeyedSingleton(channelId, (_, _) => options);
 
@@ -95,6 +110,34 @@ public static partial class ServicesExtensions
             (sp, key) => new TelegramForumTopicService(
                 sp.GetRequiredKeyedService<ITelegramBotClient>(key),
                 sp.GetRequiredKeyedService<TelegramChannelOptions>(key)));
+    }
+
+    private static void RegisterResilientTelegramHttpClient(IServiceCollection services, string channelId)
+    {
+        var httpClientBuilder = services
+            .AddHttpClient(TelegramHttpClientName(channelId))
+            // Telegram.Bot derives the getUpdates server-side long-poll timeout as floor(HttpClient.Timeout)
+            // seconds, so the client timeout must be strictly GREATER than that integer floor; the fractional
+            // 0.5s buffer is the margin that stops the client cancelling the in-flight poll exactly as the
+            // server returns. The retry pipeline below (RETRY-ONLY, no timeout strategy) shares this single
+            // Timeout budget, so a genuine transient mid-poll consumes poll time rather than extending it.
+            .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(110.5))
+            // The client is captured in a keyed singleton, so rotate pooled connections to avoid DNS
+            // staleness over the host's lifetime.
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            });
+
+        httpClientBuilder.AddResilienceHandler("telegram", builder => builder.AddRetry(new HttpRetryStrategyOptions
+        {
+            // Default ShouldHandle (HttpClientResiliencePredicates.IsTransient) already covers
+            // 408/429/5xx + HttpRequestException + TimeoutRejectedException; ShouldRetryAfterHeader
+            // defaults true, so 429 Retry-After is honored.
+            MaxRetryAttempts = 3,
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true,
+        }));
     }
 
     private static void RegisterLongPollReceiver(IServiceCollection services, TelegramChannelOptions options)
