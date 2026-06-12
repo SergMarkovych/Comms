@@ -81,6 +81,8 @@ namespace CommsApp
         {
             const string healthPath = "/health";
 
+            app.UseMiddleware<Comms.App.Middleware.CorrelationIdMiddleware>();
+
             app.UseExceptionHandler();
 
             app.UseRouting();

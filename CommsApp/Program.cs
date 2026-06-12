@@ -1,8 +1,11 @@
 using Comms.App.Data;
 using Comms.App.Data.Inbox;
 using Comms.App.Data.Requests;
+using Comms.Types.Configurations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace CommsApp
@@ -19,6 +22,13 @@ namespace CommsApp
                 var context = services.GetService<CommsContext>();
                 var loggerFactory = services.GetRequiredService<ILoggerFactory>();
                 var schemaLogger = loggerFactory.CreateLogger("SqliteSchemaReconciler");
+                var startupLogger = loggerFactory.CreateLogger("CommsApp.Startup");
+
+                var configuration = services.GetRequiredService<IConfiguration>();
+                var commsSection = configuration.GetSection(CommsSettings.SectionName);
+                var storeKind = commsSection.GetValue<StoreKind>(nameof(CommsSettings.Store));
+                var channelCount = commsSection.GetSection(nameof(CommsSettings.Channels)).GetChildren().Count();
+                var environmentName = services.GetRequiredService<IHostEnvironment>().EnvironmentName;
 
                 // Uncomment once ConnectionStrings:Default is set and the first migration exists.
                 // Left commented so the freshly scaffolded app boots without a real SQL connection.
@@ -55,6 +65,13 @@ namespace CommsApp
                             inboxContext, typeof(InboxRow), schemaLogger);
                     }
                 }
+
+                startupLogger.LogInformation(
+                    "Durable store initialized (StoreKind={StoreKind}).", storeKind);
+
+                startupLogger.LogInformation(
+                    "Comms starting (Environment={Environment}, StoreKind={StoreKind}, Channels={ChannelCount}).",
+                    environmentName, storeKind, channelCount);
             }
 
             host.Run();
