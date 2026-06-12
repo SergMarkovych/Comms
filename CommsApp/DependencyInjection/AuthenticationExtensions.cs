@@ -46,6 +46,8 @@ public static partial class ServicesExtensions
                     ValidateIssuer = true,
                     ValidateAudience = true,
                     ValidateLifetime = true,
+                    ValidateIssuerSigningKey = true,
+                    RequireSignedTokens = true,
                     ValidIssuer = auth.Entra.Authority,
                     ValidAudience = auth.Entra.Audience,
                 };
