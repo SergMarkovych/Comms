@@ -1,4 +1,5 @@
 using Comms.App.DependencyInjection;
+using Comms.App.Middleware;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -21,6 +22,10 @@ namespace CommsApp
 
         public void ConfigureServices(IServiceCollection services)
         {
+            services.AddProblemDetails();
+
+            services.AddExceptionHandler<GlobalExceptionHandler>();
+
             services.AddCaching(Configuration);
 
             services.AddApplicationInsightsTelemetry();
@@ -69,6 +74,8 @@ namespace CommsApp
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
             const string healthPath = "/health";
+
+            app.UseExceptionHandler();
 
             app.UseRouting();
 

@@ -1,0 +1,156 @@
+using System.Net;
+using System.Net.Http.Json;
+using Comms.App.Exceptions;
+using CommsApp;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Comms.Tests.Middleware
+{
+    [TestClass]
+    public class GlobalExceptionHandlerTests
+    {
+        private const string GenericThrowPath = "/__test/throw-generic";
+        private const string UnknownChannelThrowPath = "/__test/throw-unknown-channel";
+
+        [TestCleanup]
+        public void ClearEnvironmentOverrides()
+        {
+            Environment.SetEnvironmentVariable("Comms__SigningKey", null);
+        }
+
+        // Startup rebuilds its own ConfigurationRoot from appsettings.{Env}.json plus environment
+        // variables (Startup.cs), so a host-level ConfigureAppConfiguration override is ignored.
+        // Environment variables are the only override Startup honours. Production appsettings supplies
+        // a valid channel but no SigningKey, so the env var supplies the one missing required value.
+        private static WebApplicationFactory<Program> CreateFactory(string environment = "Development")
+        {
+            Environment.SetEnvironmentVariable(
+                "Comms__SigningKey", "exception-handler-test-signing-key-0123456789");
+
+            return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton<IStartupFilter, ThrowingEndpointStartupFilter>();
+                });
+            });
+        }
+
+        [TestMethod]
+        public async Task UnhandledGenericException_Returns500_ProblemJson()
+        {
+            using var factory = CreateFactory();
+            using var client = factory.CreateClient();
+
+            var response = await client.GetAsync(GenericThrowPath).ConfigureAwait(false);
+
+            Assert.AreEqual(HttpStatusCode.InternalServerError, response.StatusCode,
+                $"An unhandled generic exception must surface as 500; got {(int)response.StatusCode}.");
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType,
+                "A 500 from the handler must carry the RFC7807 problem+json content type.");
+
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsResponse>().ConfigureAwait(false);
+            Assert.IsNotNull(problem, "The 500 body must deserialize as a ProblemDetails document.");
+            Assert.AreEqual(500, problem.Status,
+                $"The ProblemDetails status must be 500; got {problem.Status}.");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(problem.Title),
+                "The ProblemDetails must carry a non-empty title.");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(problem.Type),
+                "The ProblemDetails must carry a type URI.");
+        }
+
+        [TestMethod]
+        public async Task UnknownChannelException_Returns400_ProblemJson()
+        {
+            using var factory = CreateFactory();
+            using var client = factory.CreateClient();
+
+            var response = await client.GetAsync(UnknownChannelThrowPath).ConfigureAwait(false);
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode,
+                $"An UnknownChannelException must map to 400; got {(int)response.StatusCode}.");
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType,
+                "A 400 from the handler must carry the RFC7807 problem+json content type.");
+
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsResponse>().ConfigureAwait(false);
+            Assert.IsNotNull(problem, "The 400 body must deserialize as a ProblemDetails document.");
+            Assert.AreEqual(400, problem.Status,
+                $"The ProblemDetails status must be 400; got {problem.Status}.");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(problem.Title),
+                "The ProblemDetails must carry a non-empty title.");
+        }
+
+        [TestMethod]
+        public async Task UnhandledException_InProduction_DoesNotLeakDetailOrStack()
+        {
+            using var factory = CreateFactory(environment: "Production");
+            using var client = factory.CreateClient();
+
+            var response = await client.GetAsync(GenericThrowPath).ConfigureAwait(false);
+
+            Assert.AreEqual(HttpStatusCode.InternalServerError, response.StatusCode,
+                $"An unhandled generic exception must surface as 500 in Production; got {(int)response.StatusCode}.");
+
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            Assert.IsFalse(body.Contains("boom from a test-only endpoint"),
+                "Production must not leak the raw exception message to the client.");
+
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            var root = document.RootElement;
+            Assert.IsFalse(root.TryGetProperty("detail", out _),
+                "Production must not include a detail property in the problem body.");
+            Assert.IsFalse(root.TryGetProperty("stack", out _),
+                "Production must not include a stack extension in the problem body.");
+            Assert.IsTrue(root.TryGetProperty("traceId", out _),
+                "Production should include a traceId correlation field supplied by the framework writer.");
+
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsResponse>().ConfigureAwait(false);
+            Assert.IsNotNull(problem, "The Production 500 body must still be a ProblemDetails document.");
+            Assert.IsTrue(string.IsNullOrEmpty(problem.Detail),
+                "Production must not populate ProblemDetails.Detail with the internal message.");
+            Assert.AreEqual(500, problem.Status,
+                $"The Production ProblemDetails status must be 500; got {problem.Status}.");
+        }
+
+        private sealed class ThrowingEndpointStartupFilter : IStartupFilter
+        {
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
+                {
+                    next(app);
+
+                    app.UseEndpoints(endpoints =>
+                    {
+                        endpoints.MapGet(GenericThrowPath, _ =>
+                            throw new InvalidOperationException("boom from a test-only endpoint"))
+                            .AllowAnonymous();
+
+                        endpoints.MapGet(UnknownChannelThrowPath, _ =>
+                            throw new UnknownChannelException("no-such-channel"))
+                            .AllowAnonymous();
+                    });
+                };
+            }
+        }
+
+        private sealed class ProblemDetailsResponse
+        {
+            public string Type { get; set; }
+
+            public string Title { get; set; }
+
+            public int Status { get; set; }
+
+            public string Detail { get; set; }
+        }
+    }
+}
