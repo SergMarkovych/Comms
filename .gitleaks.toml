@@ -9,9 +9,19 @@ title = "Comms gitleaks config"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Public Azure built-in role-definition GUIDs (DevOps/Bicep/main.bicep, main.json) — not secrets"
 regexes = [
   '''4633458b-17de-408a-b874-0445c86b69e6''', # Key Vault Secrets User
   '''7f951dda-4ed3-4680-a7ca-43fe172d538d''', # AcrPull
+]
+
+# Deterministic test-only signing keys used by the WebApplicationFactory tests to satisfy the
+# [Required] Comms:SigningKey at host boot (appsettings.Development.json is gitignored/absent on CI).
+# Every one ends in the fixed sentinel "-test-signing-key-0123456789" — never a real credential.
+# Scoped to that suffix so a genuine secret anywhere else is still caught.
+[[allowlists]]
+description = "Deterministic test signing keys (CommsAppTest/*) — not secrets"
+regexes = [
+  '''[a-z-]+-test-signing-key-0123456789''',
 ]
