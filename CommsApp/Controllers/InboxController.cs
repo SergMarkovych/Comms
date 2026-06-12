@@ -7,8 +7,8 @@ namespace Comms.App.Controllers
     // messages. Enqueue is in-process only: the Telegram receiver (AB#364) is the sole producer and
     // applies the owner-ChatId gate before calling IInboxStore.EnqueueAsync. There is intentionally
     // no HTTP enqueue action here — an unauthenticated POST would be a goal-injection bypass of that
-    // ChatId gate (AB#452). Routed explicitly at api/comms/inbox so the GET sits under the
-    // /api/comms API-key gate mounted in Startup.Configure (the same gate that protects CommsController).
+    // ChatId gate (AB#452). The GET is closed-by-default via the authorization fallback policy
+    // (ADR-0008), the same posture that protects CommsController.
     [ApiController]
     [Route("api/comms/inbox")]
     public class InboxController(IInboxStore inbox) : ControllerBase

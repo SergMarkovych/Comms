@@ -1,5 +1,4 @@
 using Comms.App.DependencyInjection;
-using Comms.App.Middleware;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -46,10 +45,7 @@ namespace CommsApp
 
             services.AddApplicationServices();
 
-            // Placeholder authorization. Add a real auth scheme:
-            //   dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
-            //   services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(...);
-            services.AddAuthorization();
+            services.AddCommsAuthentication(Configuration);
 
             services.AddDbContexts(Configuration);
 
@@ -76,33 +72,20 @@ namespace CommsApp
 
             app.UseRouting();
 
-            // Fail-closed API-key gate, mounted ONLY over /api/comms so the Telegram webhook
-            // (webhook/telegram/*, own secret-token gate) and /health stay reachable without a key.
-            // Empty/unset Comms:ApiKey => gate fails closed (every /api/comms request is rejected 401
-            // until an operator configures a key). The key is a secret read straight from configuration
-            // and is never logged.
-            var apiKey = Configuration["Comms:ApiKey"] ?? string.Empty;
-            app.UseWhen(
-                context => context.Request.Path.StartsWithSegments("/api/comms"),
-                branch => branch.UseMiddleware<ApiKeyAuthenticationMiddleware>(apiKey));
+            app.UseAuthentication();
 
             app.UseAuthorization();
 
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapControllers();
-                endpoints.MapHealthChecks(healthPath);
-            });
+                endpoints.MapHealthChecks(healthPath).AllowAnonymous();
 
-            app.Use(async (context, next) =>
-            {
-                if (context.Request.Path.Value == "/")
+                endpoints.MapGet("/", context =>
                 {
                     context.Response.Redirect(healthPath);
-                    return;
-                }
-
-                await next();
+                    return Task.CompletedTask;
+                }).AllowAnonymous();
             });
         }
     }

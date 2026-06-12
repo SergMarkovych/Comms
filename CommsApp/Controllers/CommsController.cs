@@ -6,10 +6,8 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Comms.App.Controllers
 {
-    // These endpoints are gated by the opt-in API-key middleware mounted over /api/comms in
-    // Startup.Configure (header X-Comms-Api-Key, constant-time compare). When Comms:ApiKey is unset the
-    // gate is off for local dev. The intended production upgrade is Entra ID / JWT bearer + [Authorize];
-    // the gate is the documented seam for that swap.
+    // Closed-by-default via the authorization fallback policy (no [AllowAnonymous]). The active
+    // scheme(s) are selected by Comms:Auth:Mode (ApiKey / Entra / Both); see ADR-0008.
     [ApiController]
     [Route("api/[controller]")]
     public class CommsController(ICommsFacade commsFacade, IForumTopicService forumTopics) : ControllerBase
