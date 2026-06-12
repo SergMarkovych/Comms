@@ -17,6 +17,7 @@ namespace Comms.Tests.Middleware
     {
         private const string GenericThrowPath = "/__test/throw-generic";
         private const string UnknownChannelThrowPath = "/__test/throw-unknown-channel";
+        private const string UpstreamTimeoutThrowPath = "/__test/throw-upstream-timeout";
 
         [TestCleanup]
         public void ClearEnvironmentOverrides()
@@ -128,6 +129,31 @@ namespace Comms.Tests.Middleware
                 $"The Production ProblemDetails status must be 500; got {problem.Status}.");
         }
 
+        [TestMethod]
+        public async Task NonAbortOperationCanceled_Returns504_ProblemJson()
+        {
+            using var factory = CreateFactory();
+            using var client = factory.CreateClient();
+
+            // The endpoint throws TaskCanceledException without the request's own abort token being
+            // signalled — the internal/upstream-timeout shape (e.g. an HttpClient timeout). A genuine
+            // client abort is short-circuited by the framework before the handler, so this path is the
+            // one the 504 mapping exists for.
+            var response = await client.GetAsync(UpstreamTimeoutThrowPath).ConfigureAwait(false);
+
+            Assert.AreEqual(HttpStatusCode.GatewayTimeout, response.StatusCode,
+                $"A non-abort OperationCanceledException must map to 504; got {(int)response.StatusCode}.");
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType,
+                "A 504 from the handler must carry the RFC7807 problem+json content type.");
+
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsResponse>().ConfigureAwait(false);
+            Assert.IsNotNull(problem, "The 504 body must deserialize as a ProblemDetails document.");
+            Assert.AreEqual(504, problem.Status,
+                $"The ProblemDetails status must be 504; got {problem.Status}.");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(problem.Title),
+                "The ProblemDetails must carry a non-empty title.");
+        }
+
         private sealed class ThrowingEndpointStartupFilter : IStartupFilter
         {
             public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
@@ -144,6 +170,12 @@ namespace Comms.Tests.Middleware
 
                         endpoints.MapGet(UnknownChannelThrowPath, _ =>
                             throw new UnknownChannelException("no-such-channel"))
+                            .AllowAnonymous();
+
+                        // Throw a cancellation that is NOT tied to the request's RequestAborted token,
+                        // standing in for an internal/HttpClient timeout (TaskCanceledException : OCE).
+                        endpoints.MapGet(UpstreamTimeoutThrowPath, _ =>
+                            throw new TaskCanceledException("upstream timed out"))
                             .AllowAnonymous();
                     });
                 };

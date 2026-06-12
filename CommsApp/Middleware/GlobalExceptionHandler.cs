@@ -15,13 +15,20 @@ namespace Comms.App.Middleware
             Exception exception,
             CancellationToken cancellationToken)
         {
-            logger.LogError(
-                exception,
-                "Unhandled exception for trace {TraceId}: {ExceptionType}",
-                httpContext.TraceIdentifier,
-                exception.GetType().Name);
+            var (status, title) = Map(exception, httpContext.RequestAborted.IsCancellationRequested);
 
-            var (status, title) = Map(exception);
+            if (status == StatusCodes.Status504GatewayTimeout)
+            {
+                logger.LogWarning("Upstream timeout for trace {TraceId}", httpContext.TraceIdentifier);
+            }
+            else
+            {
+                logger.LogError(
+                    exception,
+                    "Unhandled exception for trace {TraceId}: {ExceptionType}",
+                    httpContext.TraceIdentifier,
+                    exception.GetType().Name);
+            }
 
             httpContext.Response.StatusCode = status;
 
@@ -46,9 +53,16 @@ namespace Comms.App.Middleware
             });
         }
 
-        private static (int Status, string Title) Map(Exception exception) => exception switch
+        private static (int Status, string Title) Map(Exception exception, bool clientAborted) => exception switch
         {
             UnknownChannelException => (StatusCodes.Status400BadRequest, "Bad Request"),
+
+            // A genuine client abort is short-circuited by the framework before this handler runs, so a
+            // cancellation arriving here with no request-abort signalled is an internal/upstream timeout
+            // (e.g. an outbound HttpClient call), which is a gateway timeout, not a 500.
+            OperationCanceledException when !clientAborted =>
+                (StatusCodes.Status504GatewayTimeout, "Upstream timeout"),
+
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred."),
         };
     }
