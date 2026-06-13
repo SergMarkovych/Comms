@@ -1,4 +1,5 @@
 using System.Net;
+using Comms.Tests.TestSupport;
 using CommsApp;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,10 +17,9 @@ namespace Comms.Tests.Health
         public void ClearEnvironmentOverrides()
         {
             Environment.SetEnvironmentVariable("Comms__SigningKey", null);
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", null);
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", null);
             Environment.SetEnvironmentVariable("Comms__Store", null);
             Environment.SetEnvironmentVariable("ConnectionStrings__CommsPending", null);
+            TestChannelConfig.Clear();
         }
 
         // Startup rebuilds its own ConfigurationRoot from appsettings.{Env}.json plus environment
@@ -31,8 +31,7 @@ namespace Comms.Tests.Health
         {
             Environment.SetEnvironmentVariable(
                 "Comms__SigningKey", "health-check-test-signing-key-0123456789");
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", "test");
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", "Webhook");
+            TestChannelConfig.SetValidWebhookDefaultChannel();
             Environment.SetEnvironmentVariable("Comms__Store", "Sqlite");
 
             if (pendingConnectionStringOverride != null)
@@ -105,8 +104,7 @@ namespace Comms.Tests.Health
             // otherwise report Unhealthy against an unregistered context).
             Environment.SetEnvironmentVariable(
                 "Comms__SigningKey", "health-check-test-signing-key-0123456789");
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", "test");
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", "Webhook");
+            TestChannelConfig.SetValidWebhookDefaultChannel();
             Environment.SetEnvironmentVariable("Comms__Store", "InMemory");
 
             using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
