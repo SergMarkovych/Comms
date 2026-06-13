@@ -287,8 +287,12 @@ resource containerApp 'Microsoft.App/containerApps@2023-11-02-preview' = {
               value: appInsights.properties.ConnectionString
             }
             {
-              name: 'ConnectionStrings__Default'
+              name: 'ConnectionStrings__CommsPending'
               value: 'Data Source=/mnt/comms-data/comms-pending.db;Mode=ReadWriteCreate'
+            }
+            {
+              name: 'ConnectionStrings__CommsInbox'
+              value: 'Data Source=/mnt/comms-data/comms-inbox.db;Mode=ReadWriteCreate'
             }
             {
               name: 'Comms__SigningKey'

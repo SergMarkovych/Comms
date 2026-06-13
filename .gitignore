@@ -28,10 +28,10 @@ TestResults/
 Thumbs.db
 .DS_Store
 
-## Local runtime SQLite durable store (pending-request store)
-comms-pending.db
-comms-pending.db-shm
-comms-pending.db-wal
+## Local runtime SQLite durable stores (pending-request + inbox stores)
+*.db
+*.db-shm
+*.db-wal
 
 ## Environment-specific settings (committing only appsettings.json by default)
 # Local dev settings hold machine-local secrets (bot token, signing key) and are NOT tracked.
