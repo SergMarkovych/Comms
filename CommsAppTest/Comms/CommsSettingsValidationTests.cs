@@ -56,6 +56,52 @@ namespace Comms.Tests.Comms
         }
 
         [TestMethod]
+        public async Task IncompleteDefaultChannel_FailsOnStart_AndNamesChannel()
+        {
+            // The DefaultChannel exists by key but its Webhook settings are incomplete (no BotToken/ChatId/
+            // WebhookUrl/WebhookSecretToken), so AddTelegramChannels would skip it and leave the unkeyed
+            // IForumTopicService alias dangling -> HTTP 500 per request. Validation must crash the host at
+            // start instead, naming the channel (AB#522).
+            var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string>
+            {
+                ["Comms:DefaultChannel"] = "test",
+                ["Comms:SigningKey"] = "secret",
+                ["Comms:Channels:test:Mode"] = "Webhook",
+            }).ConfigureAwait(false);
+
+            StringAssert.Contains(ex.Message, "test",
+                $"The fail-fast must name the unregisterable DefaultChannel; got '{ex.Message}'.");
+            StringAssert.Contains(ex.Message, "cannot be registered",
+                $"The failure must explain the channel cannot be registered; got '{ex.Message}'.");
+        }
+
+        [TestMethod]
+        public async Task CompleteWebhookDefaultChannel_StartsWithoutFailure()
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["Comms:DefaultChannel"] = "test",
+                ["Comms:SigningKey"] = "secret",
+                ["Comms:Channels:test:Mode"] = "Webhook",
+                ["Comms:Channels:test:Settings:BotToken"] = "123:ABC",
+                ["Comms:Channels:test:Settings:ChatId"] = "555",
+                ["Comms:Channels:test:Settings:WebhookUrl"] = "https://example.invalid/webhook",
+                ["Comms:Channels:test:Settings:WebhookSecretToken"] = "secret-token",
+            }).Build();
+
+            using var host = Host.CreateDefaultBuilder()
+                .ConfigureServices(services =>
+                {
+                    services.AddSingleton<IConfiguration>(config);
+                    services.AddConfigurations(config);
+                })
+                .Build();
+
+            await host.StartAsync().ConfigureAwait(false);
+            await host.StopAsync().ConfigureAwait(false);
+        }
+
+        [TestMethod]
         public async Task MissingSigningKey_FailsOnStart_AndNamesField()
         {
             var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string>

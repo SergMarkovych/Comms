@@ -15,12 +15,19 @@ namespace Comms.Tests.Comms
         [TestMethod]
         public void ValidConfig_BindsCommsSettings_WithExpectedValues()
         {
+            // DefaultChannel points at a registerable LongPoll channel so CommsSettingsValidator passes;
+            // the "telegram"/"Bot" channel below is the binding-assertion subject only (Mode "Bot" is not
+            // a real transport, so it is intentionally not the DefaultChannel). This test verifies binding
+            // mechanics, not channel registration.
             var config = BuildConfig(new Dictionary<string, string>
             {
-                ["Comms:DefaultChannel"] = "telegram",
+                ["Comms:DefaultChannel"] = "primary",
                 ["Comms:SigningKey"] = "secret",
                 ["Comms:InboundOwner"] = "SharedService",
                 ["Comms:Store"] = "InMemory",
+                ["Comms:Channels:primary:Mode"] = "LongPoll",
+                ["Comms:Channels:primary:Settings:BotToken"] = "123:ABC",
+                ["Comms:Channels:primary:Settings:ChatId"] = "555",
                 ["Comms:Channels:telegram:Mode"] = "Bot",
                 ["Comms:Channels:telegram:Settings:Token"] = "abc",
                 ["Comms:Requests:DefaultTimeout"] = "00:10:00",
@@ -36,7 +43,7 @@ namespace Comms.Tests.Comms
 
             var options = provider.GetRequiredService<IOptions<CommsSettings>>().Value;
 
-            Assert.AreEqual("telegram", options.DefaultChannel, "DefaultChannel should bind.");
+            Assert.AreEqual("primary", options.DefaultChannel, "DefaultChannel should bind.");
             Assert.AreEqual(InboundOwner.SharedService, options.InboundOwner, "InboundOwner enum should bind.");
             Assert.AreEqual(StoreKind.InMemory, options.Store, "Store enum should bind.");
             Assert.IsTrue(options.Channels.ContainsKey("telegram"), "telegram channel should bind.");
@@ -52,11 +59,15 @@ namespace Comms.Tests.Comms
         [TestMethod]
         public void DefaultsApply_WhenOptionalFieldsOmitted()
         {
+            // DefaultChannel points at a registerable LongPoll channel so CommsSettingsValidator passes;
+            // this test asserts default-value binding for the optional fields, not channel registration.
             var config = BuildConfig(new Dictionary<string, string>
             {
-                ["Comms:DefaultChannel"] = "telegram",
+                ["Comms:DefaultChannel"] = "primary",
                 ["Comms:SigningKey"] = "secret",
-                ["Comms:Channels:telegram:Mode"] = "Bot",
+                ["Comms:Channels:primary:Mode"] = "LongPoll",
+                ["Comms:Channels:primary:Settings:BotToken"] = "123:ABC",
+                ["Comms:Channels:primary:Settings:ChatId"] = "555",
             });
 
             var services = new ServiceCollection();

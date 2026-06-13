@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Comms.App.Exceptions;
+using Comms.Tests.TestSupport;
 using CommsApp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -21,9 +22,7 @@ namespace Comms.Tests.Middleware
         [TestCleanup]
         public void ClearEnvironmentOverrides()
         {
-            Environment.SetEnvironmentVariable("Comms__SigningKey", null);
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", null);
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", null);
+            TestChannelConfig.Clear();
         }
 
         // Mirrors GlobalExceptionHandlerTests/HealthCheckEndpointTests: Startup rebuilds its own
@@ -33,8 +32,7 @@ namespace Comms.Tests.Middleware
         {
             Environment.SetEnvironmentVariable(
                 "Comms__SigningKey", "correlation-id-test-signing-key-0123456789");
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", "test");
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", "Webhook");
+            TestChannelConfig.SetValidWebhookDefaultChannel();
 
             return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {

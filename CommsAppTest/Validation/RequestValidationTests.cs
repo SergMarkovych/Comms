@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Comms.App.Abstractions;
 using Comms.Tests.Business.Comms;
+using Comms.Tests.TestSupport;
 using CommsApp;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -33,27 +34,25 @@ namespace Comms.Tests.Validation
         public void ClearEnvironmentOverrides()
         {
             Environment.SetEnvironmentVariable("Comms__SigningKey", null);
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", null);
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", null);
             Environment.SetEnvironmentVariable("Comms__ApiKey", null);
+            TestChannelConfig.Clear();
         }
 
         private static WebApplicationFactory<Program> CreateFactory()
         {
             Environment.SetEnvironmentVariable(
                 "Comms__SigningKey", "request-validation-test-signing-key-0123456789");
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", "test");
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", "Webhook");
+            TestChannelConfig.SetValidWebhookDefaultChannel();
             Environment.SetEnvironmentVariable("Comms__ApiKey", ApiKey);
 
             return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Development");
 
-                // The "test" Webhook channel fails validation with empty BotToken/ChatId, so its keyed
-                // INotificationChannel/IForumTopicService are never registered and CommsController can't
-                // be constructed (a 500 before model validation ever runs). Substitute fakes keyed exactly
-                // as the production factory looks them up so the request reaches the [ApiController] 400.
+                // The "test" channel now carries complete Webhook settings so its keyed
+                // INotificationChannel/IForumTopicService register and CommsController constructs (AB#522).
+                // Fakes still override both so the request reaches the [ApiController] 400 without a real
+                // Telegram client ever being built or contacted.
                 builder.ConfigureServices(services =>
                 {
                     services.AddKeyedSingleton<INotificationChannel>("test", new FakeNotificationChannel());

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Comms.App.Exceptions;
+using Comms.Tests.TestSupport;
 using CommsApp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -22,9 +23,7 @@ namespace Comms.Tests.Middleware
         [TestCleanup]
         public void ClearEnvironmentOverrides()
         {
-            Environment.SetEnvironmentVariable("Comms__SigningKey", null);
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", null);
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", null);
+            TestChannelConfig.Clear();
         }
 
         // Startup rebuilds its own ConfigurationRoot from appsettings.{Env}.json plus environment
@@ -32,15 +31,14 @@ namespace Comms.Tests.Middleware
         // Environment variables are the only override Startup honours, so every required CommsSettings
         // value is supplied here rather than relying on a per-environment appsettings file: the
         // Development override (appsettings.Development.json) is gitignored and absent on CI, and the
-        // tracked appsettings.json leaves DefaultChannel/SigningKey empty (both [Required]). A Webhook
-        // channel with empty settings is the minimal shape that satisfies host build (mirrors the
-        // tracked Production appsettings), keeping the host start identical across CI and local.
+        // tracked appsettings.json leaves DefaultChannel/SigningKey empty (both [Required]). The "test"
+        // channel carries complete Webhook settings so CommsSettingsValidator registers it; an
+        // incomplete channel now fails the host build (AB#522).
         private static WebApplicationFactory<Program> CreateFactory(string environment = "Development")
         {
             Environment.SetEnvironmentVariable(
                 "Comms__SigningKey", "exception-handler-test-signing-key-0123456789");
-            Environment.SetEnvironmentVariable("Comms__DefaultChannel", "test");
-            Environment.SetEnvironmentVariable("Comms__Channels__test__Mode", "Webhook");
+            TestChannelConfig.SetValidWebhookDefaultChannel();
 
             return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
