@@ -102,6 +102,29 @@ namespace Comms.Tests.Comms
         }
 
         [TestMethod]
+        public async Task IncompleteNonDefaultChannel_FailsOnStart_AndNamesChannel()
+        {
+            // DefaultChannel "primary" is a complete LongPoll channel, but the non-default "secondary"
+            // channel is missing BotToken/ChatId so AddTelegramChannels would skip it and it would
+            // silently never deliver. Fail-loud consistency (AB#522): any unregisterable configured
+            // channel must crash the host at start, not just the DefaultChannel.
+            var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string>
+            {
+                ["Comms:DefaultChannel"] = "primary",
+                ["Comms:SigningKey"] = "secret",
+                ["Comms:Channels:primary:Mode"] = "LongPoll",
+                ["Comms:Channels:primary:Settings:BotToken"] = "123:ABC",
+                ["Comms:Channels:primary:Settings:ChatId"] = "555",
+                ["Comms:Channels:secondary:Mode"] = "LongPoll",
+            }).ConfigureAwait(false);
+
+            StringAssert.Contains(ex.Message, "secondary",
+                $"The fail-fast must name the unregisterable non-default channel; got '{ex.Message}'.");
+            StringAssert.Contains(ex.Message, "cannot be registered",
+                $"The failure must explain the channel cannot be registered; got '{ex.Message}'.");
+        }
+
+        [TestMethod]
         public async Task MissingSigningKey_FailsOnStart_AndNamesField()
         {
             var ex = await StartAndCaptureFailureAsync(new Dictionary<string, string>

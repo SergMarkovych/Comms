@@ -40,6 +40,14 @@ namespace Comms.Tests.Middleware
                 "Comms__SigningKey", "exception-handler-test-signing-key-0123456789");
             TestChannelConfig.SetValidWebhookDefaultChannel();
 
+            // The Production environment loads appsettings.Production.json, which ships a "telegram"
+            // channel with empty Settings (deploy-time placeholder). The all-channel validator (AB#522)
+            // rejects it, so complete it here to mirror deploy-time secret injection.
+            if (environment == "Production")
+            {
+                TestChannelConfig.CompleteProductionTelegramChannel();
+            }
+
             return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment(environment);
