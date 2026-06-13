@@ -25,3 +25,13 @@ description = "Deterministic test signing keys (CommsAppTest/*) — not secrets"
 regexes = [
   '''[a-z-]+-test-signing-key-0123456789''',
 ]
+
+# The documented non-secret dev API key (DevOps/SECRET-ROTATION.md: Comms:ApiKey 'dev-local-comms-key'
+# is a non-sensitive dev placeholder, not a credential). It appears in the dev example config, tests,
+# and runbook curl examples, where the curl-auth-header rule flags any "-H ...Api-Key: <v>" structure.
+# Allowlisted by exact value so a real api key elsewhere is still caught.
+[[allowlists]]
+description = "Documented non-secret dev API key (dev-local-comms-key)"
+regexes = [
+  '''dev-local-comms-key''',
+]
