@@ -53,7 +53,7 @@ namespace Comms.App.Controllers
             }
 
             var client = services.GetRequiredKeyedService<ITelegramBotClient>(channelId);
-            await processor.ProcessUpdateAsync(update, client, options.ChatId, ct).ConfigureAwait(false);
+            await processor.ProcessUpdateAsync(update, client, options.ChatId, options.ChannelId, ct).ConfigureAwait(false);
             return Ok();
         }
 

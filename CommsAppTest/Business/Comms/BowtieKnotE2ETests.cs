@@ -322,7 +322,7 @@ namespace Comms.Tests.Business.Comms
             };
 
             var client = new FakeTelegramBotClient();
-            return processor.ProcessUpdateAsync(update, client, ownerChatId: "1", CancellationToken.None);
+            return processor.ProcessUpdateAsync(update, client, ownerChatId: "1", channelId: "test-channel", CancellationToken.None);
         }
 
         private static TelegramUpdateProcessor NewProcessor(BowtieE2EHost host) =>
