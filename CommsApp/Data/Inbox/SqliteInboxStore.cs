@@ -96,7 +96,10 @@ namespace Comms.App.Data.Inbox
             Signal();
         }
 
-        public async Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct)
+        public Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct) =>
+            PollAsync(afterCursor, channelId: null, maxWait, ct);
+
+        public async Task<InboxPollResult> PollAsync(string afterCursor, string channelId, TimeSpan maxWait, CancellationToken ct)
         {
             var cursor = ParseCursor(afterCursor);
             var deadline = _timeProvider.GetUtcNow() + maxWait;
@@ -110,15 +113,24 @@ namespace Comms.App.Data.Inbox
                 // acks nothing, so first polls evict nothing.
                 if (cursor > 0)
                 {
-                    await context.Messages
-                        .Where(r => r.Sequence <= cursor)
-                        .ExecuteDeleteAsync(ct)
-                        .ConfigureAwait(false);
+                    var evict = context.Messages.Where(r => r.Sequence <= cursor);
+                    if (channelId != null)
+                    {
+                        evict = evict.Where(r => r.ChannelId == channelId);
+                    }
+
+                    await evict.ExecuteDeleteAsync(ct).ConfigureAwait(false);
                 }
 
-                var rows = await context.Messages
+                var query = context.Messages
                     .AsNoTracking()
-                    .Where(r => r.Sequence > cursor)
+                    .Where(r => r.Sequence > cursor);
+                if (channelId != null)
+                {
+                    query = query.Where(r => r.ChannelId == channelId);
+                }
+
+                var rows = await query
                     .OrderBy(r => r.Sequence)
                     .ToListAsync(ct)
                     .ConfigureAwait(false);

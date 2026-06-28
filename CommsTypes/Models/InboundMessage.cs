@@ -16,9 +16,10 @@ namespace Comms.Models
         public DateTimeOffset ReceivedAtUtc { get; init; }
         public int? MessageThreadId { get; init; }
 
-        // The channel the message arrived on. Nullable for backward compatibility: a null value is
-        // treated as the default channel by the read path, so existing single-channel callers and
-        // pre-upgrade rows keep working until the receiver stamps a concrete channel.
+        // The channel the message arrived on. Nullable for backward compatibility. A null value is
+        // returned ONLY by an all-channels (null channelId) poll, never by a concrete-channel poll.
+        // The receiver always stamps a concrete channel, so nulls are only legacy/pre-upgrade rows —
+        // drain them via an all-channels poll before migrating a consumer to a concrete channelId.
         public string ChannelId { get; init; }
     }
 }

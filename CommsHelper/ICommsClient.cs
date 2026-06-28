@@ -19,5 +19,10 @@ namespace Comms.Helper
         // window) yields an empty result with the cursor unchanged. One poll per call — the CALLER loops,
         // feeding NextCursor back as after.
         Task<InboxPollResult> PollInboxAsync(string after, CancellationToken ct);
+
+        // Channel-scoped variant: polls only the given channel's inbound (and the server acks only that
+        // channel's rows). A null channelId is equivalent to the overload above — all channels — so
+        // existing single-channel consumers keep working unchanged.
+        Task<InboxPollResult> PollInboxAsync(string after, string channelId, CancellationToken ct);
     }
 }

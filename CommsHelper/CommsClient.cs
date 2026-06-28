@@ -93,10 +93,16 @@ namespace Comms.Helper
         // loop or back off: the consumer drives the loop, feeding the returned NextCursor back as after.
         // On 204 the cursor is unknown to this call, so it echoes the caller's after as NextCursor so the
         // next poll resumes from the same position.
-        public async Task<InboxPollResult> PollInboxAsync(string after, CancellationToken ct)
+        public Task<InboxPollResult> PollInboxAsync(string after, CancellationToken ct) =>
+            PollInboxAsync(after, channelId: null, ct);
+
+        public async Task<InboxPollResult> PollInboxAsync(string after, string channelId, CancellationToken ct)
         {
+            var channelQuery = channelId == null
+                ? string.Empty
+                : $"&channelId={Uri.EscapeDataString(channelId)}";
             var requestUri = new Uri(
-                $"api/comms/inbox?after={Uri.EscapeDataString(after ?? string.Empty)}&wait={_options.PollWaitSeconds}",
+                $"api/comms/inbox?after={Uri.EscapeDataString(after ?? string.Empty)}&wait={_options.PollWaitSeconds}{channelQuery}",
                 UriKind.Relative);
 
             using var response = await httpClient.GetAsync(requestUri, ct).ConfigureAwait(false);

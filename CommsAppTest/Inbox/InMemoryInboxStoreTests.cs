@@ -67,6 +67,100 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
+        public async Task ChannelScopedPoll_ReturnsOnlyThatChannelsMessages()
+        {
+            await _store.EnqueueAsync(GoalOn("project-a", "a1"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(GoalOn("project-a", "a2"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await _store.PollAsync(null, "project-a", ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            CollectionAssert.AreEqual(
+                new[] { "a1", "a2" },
+                result.Messages.Select(m => m.Text).ToList(),
+                "A channel-scoped poll must return only that channel's messages, in order.");
+        }
+
+        [TestMethod]
+        public async Task NullChannelPoll_ReturnsAllChannels()
+        {
+            await _store.EnqueueAsync(GoalOn("project-a", "a1"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await _store.PollAsync(null, channelId: null, ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count,
+                "A null channelId polls all channels (option A backward-compat).");
+        }
+
+        [TestMethod]
+        public async Task ChannelAck_DoesNotEvictOtherChannelsUnreadRows()
+        {
+            // seq1 a1(A), seq2 b1(B), seq3 a2(A). Channel A reads through seq3 and acks it.
+            await _store.EnqueueAsync(GoalOn("project-a", "a1"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false);
+            await _store.EnqueueAsync(GoalOn("project-a", "a2"), CancellationToken.None).ConfigureAwait(false);
+
+            var aRead = await _store.PollAsync(null, "project-a", ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+            // This ack must NOT evict B's unread seq2, even though seq2 <= A's cursor (seq3). Zero wait:
+            // channel A has nothing new, and the frozen test clock cannot complete a real wait.
+            await _store.PollAsync(aRead.NextCursor, "project-a", TimeSpan.Zero, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var bRead = await _store.PollAsync(null, "project-b", ShortWait, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            CollectionAssert.AreEqual(
+                new[] { "b1" },
+                bRead.Messages.Select(m => m.Text).ToList(),
+                "Channel B's unread message must survive channel A acking past its global sequence.");
+        }
+
+        [TestMethod]
+        public async Task ChannelScopedPoll_IgnoresOtherChannelsMessages_ReturnsEmpty()
+        {
+            // Channel A must not see channel B's message. (The wait-path re-check that keeps a
+            // channel-scoped poll from busy-looping on another channel's newer sequence is a CPU
+            // property, not a result property — under the frozen test clock a >0 wait can't be
+            // exercised deterministically, so this asserts the filter with Zero wait.)
+            await _store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await _store.PollAsync(null, "project-a", TimeSpan.Zero, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.AreEqual(0, result.Messages.Count,
+                "Polling channel A returns empty when only channel B has messages.");
+        }
+
+        [TestMethod]
+        public async Task NullChannelRow_ReturnedOnlyByAllChannelsPoll()
+        {
+            // A row with no channel (legacy/pre-upgrade) is matched ONLY by an all-channels poll,
+            // never by a concrete-channel poll — locks the corrected ChannelId semantics.
+            await _store.EnqueueAsync(GoalOn(null, "legacy"), CancellationToken.None).ConfigureAwait(false);
+
+            var scoped = await _store.PollAsync(null, "project-a", TimeSpan.Zero, CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.AreEqual(0, scoped.Messages.Count,
+                "A concrete-channel poll must not return a null-channel row.");
+
+            var all = await _store.PollAsync(null, channelId: null, TimeSpan.Zero, CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.AreEqual(1, all.Messages.Count, "An all-channels poll returns the null-channel row.");
+        }
+
+        private static InboundMessage GoalOn(string channelId, string text) => new()
+        {
+            RunId = "run-" + text,
+            Kind = InboundKind.Goal,
+            Text = text,
+            ChannelId = channelId,
+        };
+
+        [TestMethod]
         public async Task Poll_EmptyInbox_WithinWait_ReturnsEmptyAndPreservesCursor()
         {
             // Action: poll an empty inbox with a tiny (effectively zero) wait

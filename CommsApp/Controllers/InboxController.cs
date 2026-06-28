@@ -21,9 +21,14 @@ namespace Comms.App.Controllers
         public async Task<IActionResult> Poll(
             [FromQuery] string after,
             [FromQuery][Range(0, int.MaxValue)] int? wait,
+            [FromQuery] string channelId,
             CancellationToken ct)
         {
-            var result = await inbox.PollAsync(after, ClampWait(wait), ct).ConfigureAwait(false);
+            // channelId is optional: absent OR empty => null => poll all channels (the legacy consumer's
+            // behavior). ASP.NET binds a present-but-empty ?channelId= to "", which would otherwise take
+            // the filtered path and match zero rows (silent non-delivery + no eviction), so normalize "".
+            var scopedChannel = string.IsNullOrEmpty(channelId) ? null : channelId;
+            var result = await inbox.PollAsync(after, scopedChannel, ClampWait(wait), ct).ConfigureAwait(false);
 
             // No new messages within the wait window => 204; the caller re-polls with the same cursor.
             return result.Messages.Count == 0 ? NoContent() : Ok(result);

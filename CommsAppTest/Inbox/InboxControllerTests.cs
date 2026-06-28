@@ -35,7 +35,7 @@ namespace Comms.Tests.Inbox
             await _store.EnqueueAsync(message, CancellationToken.None).ConfigureAwait(false);
 
             // Action
-            var polled = await _controller.Poll(after: null, wait: 0, CancellationToken.None)
+            var polled = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert: GET -> 200 with the message
@@ -52,7 +52,7 @@ namespace Comms.Tests.Inbox
         public async Task Poll_EmptyInbox_ReturnsNoContent()
         {
             // Action: poll an empty inbox with zero wait
-            var polled = await _controller.Poll(after: null, wait: 0, CancellationToken.None)
+            var polled = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert
@@ -68,11 +68,11 @@ namespace Comms.Tests.Inbox
                 new InboundMessage { RunId = "r", Kind = InboundKind.Goal, Text = "first" },
                 CancellationToken.None).ConfigureAwait(false);
 
-            var first = await _controller.Poll(after: null, wait: 0, CancellationToken.None).ConfigureAwait(false);
+            var first = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None).ConfigureAwait(false);
             var firstBody = (first as OkObjectResult).Value as InboxPollResult;
 
             // Action: re-poll from the cursor with nothing newer
-            var second = await _controller.Poll(after: firstBody.NextCursor, wait: 0, CancellationToken.None)
+            var second = await _controller.Poll(after: firstBody.NextCursor, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert: the second poll sees nothing new -> 204
