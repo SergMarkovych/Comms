@@ -10,7 +10,13 @@ namespace Comms.Helper
 
         Task<Result<int>> CreateTopicAsync(string runId, string name, CancellationToken ct);
 
+        // Channel-scoped: create the topic in this channel's chat (null/empty => default channel).
+        Task<Result<int>> CreateTopicAsync(string runId, string name, string channelId, CancellationToken ct);
+
         Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct);
+
+        // Channel-scoped close (null/empty => default channel).
+        Task<Result> CloseTopicAsync(int messageThreadId, string channelId, CancellationToken ct);
 
         Task<Answer> AskAsync(ApprovalRequest request, CancellationToken ct);
 

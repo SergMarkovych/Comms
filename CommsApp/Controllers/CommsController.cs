@@ -11,7 +11,7 @@ namespace Comms.App.Controllers
     // scheme(s) are selected by Comms:Auth:Mode (ApiKey / Entra / Both); see ADR-0008.
     [ApiController]
     [Route("api/[controller]")]
-    public class CommsController(ICommsFacade commsFacade, IForumTopicService forumTopics) : ControllerBase
+    public class CommsController(ICommsFacade commsFacade, IForumTopicService forumTopics, IForumTopicFactory topicFactory) : ControllerBase
     {
         private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
@@ -52,16 +52,18 @@ namespace Comms.App.Controllers
                 return BadRequest();
             }
 
-            var result = await forumTopics.CreateAsync(request.Name, HttpContext.RequestAborted).ConfigureAwait(false);
+            var topics = string.IsNullOrEmpty(request.ChannelId) ? forumTopics : topicFactory.Get(request.ChannelId);
+            var result = await topics.CreateAsync(request.Name, HttpContext.RequestAborted).ConfigureAwait(false);
             return result.IsSuccess
                 ? Ok(new CreateTopicResult { MessageThreadId = result.Value })
                 : BadRequest(result.Error);
         }
 
         [HttpPost("topics/{messageThreadId:int}/close")]
-        public async Task<IActionResult> CloseTopic(int messageThreadId)
+        public async Task<IActionResult> CloseTopic(int messageThreadId, [FromQuery] string channelId)
         {
-            var result = await forumTopics.CloseAsync(messageThreadId, HttpContext.RequestAborted).ConfigureAwait(false);
+            var topics = string.IsNullOrEmpty(channelId) ? forumTopics : topicFactory.Get(channelId);
+            var result = await topics.CloseAsync(messageThreadId, HttpContext.RequestAborted).ConfigureAwait(false);
             return result.IsSuccess ? Accepted() : BadRequest(result.Error);
         }
 

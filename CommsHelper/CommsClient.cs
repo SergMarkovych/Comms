@@ -30,9 +30,12 @@ namespace Comms.Helper
             response.EnsureSuccessStatusCode();
         }
 
-        public async Task<Result<int>> CreateTopicAsync(string runId, string name, CancellationToken ct)
+        public Task<Result<int>> CreateTopicAsync(string runId, string name, CancellationToken ct) =>
+            CreateTopicAsync(runId, name, channelId: null, ct);
+
+        public async Task<Result<int>> CreateTopicAsync(string runId, string name, string channelId, CancellationToken ct)
         {
-            var request = new CreateTopicRequest { RunId = runId, Name = name };
+            var request = new CreateTopicRequest { RunId = runId, Name = name, ChannelId = channelId };
 
             var response = await httpClient
                 .PostAsJsonAsync("api/comms/topics", request, JsonOptions, ct)
@@ -55,11 +58,17 @@ namespace Comms.Helper
             return Result<int>.Ok(result.MessageThreadId);
         }
 
-        public async Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct)
+        public Task<Result> CloseTopicAsync(int messageThreadId, CancellationToken ct) =>
+            CloseTopicAsync(messageThreadId, channelId: null, ct);
+
+        public async Task<Result> CloseTopicAsync(int messageThreadId, string channelId, CancellationToken ct)
         {
+            var channelQuery = string.IsNullOrEmpty(channelId)
+                ? string.Empty
+                : $"?channelId={Uri.EscapeDataString(channelId)}";
             var response = await httpClient
                 .PostAsync(
-                    new Uri($"api/comms/topics/{messageThreadId}/close", UriKind.Relative),
+                    new Uri($"api/comms/topics/{messageThreadId}/close{channelQuery}", UriKind.Relative),
                     content: null,
                     ct)
                 .ConfigureAwait(false);

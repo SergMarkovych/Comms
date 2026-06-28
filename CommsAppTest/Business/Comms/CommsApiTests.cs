@@ -20,6 +20,7 @@ namespace Comms.Tests.Business.Comms
         private IApprovalEngine _engine;
         private ICorrelationTokenService _tokenService;
         private CommsController _controller;
+        private StubForumTopicFactory _topicFactory;
 
         [TestInitialize]
         public void Initialize()
@@ -28,10 +29,59 @@ namespace Comms.Tests.Business.Comms
             _facade = _host.GetRequiredService<ICommsFacade>();
             _engine = _host.GetRequiredService<IApprovalEngine>();
             _tokenService = _host.GetRequiredService<ICorrelationTokenService>();
-            _controller = new CommsController(_facade, _host.FakeForumTopics)
+            _topicFactory = new StubForumTopicFactory(_host.FakeForumTopics);
+            _controller = new CommsController(_facade, _host.FakeForumTopics, _topicFactory)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
             };
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_WithChannelId_RoutesThroughFactory()
+        {
+            var request = new CreateTopicRequest { RunId = "run-1", Name = "topic", ChannelId = "project-x" };
+
+            var result = await _controller.CreateTopic(request).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<OkObjectResult>(result,
+                $"A valid CreateTopic should return 200; got {result.GetType().Name}.");
+            Assert.AreEqual("project-x", _topicFactory.LastChannelId,
+                "A non-null ChannelId must resolve the per-channel topic service via the factory.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_WithoutChannelId_UsesDefaultService_NotFactory()
+        {
+            var request = new CreateTopicRequest { RunId = "run-1", Name = "topic", ChannelId = null };
+
+            await _controller.CreateTopic(request).ConfigureAwait(false);
+
+            Assert.IsNull(_topicFactory.LastChannelId,
+                "A null ChannelId must use the injected default topic service, never the factory.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_WithEmptyChannelId_UsesDefaultService_NotFactory()
+        {
+            var request = new CreateTopicRequest { RunId = "run-1", Name = "topic", ChannelId = string.Empty };
+
+            await _controller.CreateTopic(request).ConfigureAwait(false);
+
+            Assert.IsNull(_topicFactory.LastChannelId,
+                "An empty ChannelId must use the injected default topic service, never the factory.");
+        }
+
+        // Records which channelId the controller resolved through the factory; the default-channel
+        // (null/empty) path uses the injected topic service directly and never calls the factory.
+        private sealed class StubForumTopicFactory(IForumTopicService service) : IForumTopicFactory
+        {
+            public string LastChannelId { get; private set; }
+
+            public IForumTopicService Get(string channelId)
+            {
+                LastChannelId = channelId;
+                return service;
+            }
         }
 
         [TestMethod]
@@ -150,7 +200,7 @@ namespace Comms.Tests.Business.Comms
         [TestMethod]
         public async Task CloseTopic_ClosesTheGivenThreadId_ReturnsAccepted()
         {
-            var actionResult = await _controller.CloseTopic(4242).ConfigureAwait(false);
+            var actionResult = await _controller.CloseTopic(4242, channelId: null).ConfigureAwait(false);
 
             Assert.IsInstanceOfType<AcceptedResult>(actionResult,
                 $"CloseTopic should map to 202; got {actionResult.GetType().Name}.");
