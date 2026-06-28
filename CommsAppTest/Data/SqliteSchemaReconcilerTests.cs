@@ -164,8 +164,8 @@ namespace Comms.Tests.Data
         public async Task PreExistingInboxDb_WithoutReconcile_FailsOnMissingColumn()
         {
             // Proves the regression the reconciler exists to fix: an enqueue against the old schema
-            // (no MessageThreadId column) throws "no such column". This is the failure
-            // PreExistingInboxDb_AfterReconcile_RoundTripsMessageThreadId would hit without the heal.
+            // (missing the later-added nullable columns) throws "no column named ...". This is the
+            // failure PreExistingInboxDb_AfterReconcile_RoundTripsMessageThreadId would hit without the heal.
             Seed(OldSchemaInboxMessages, InboxSequenceSchema);
 
             var store = new SqliteInboxStore(new TestInboxContextFactory(_connectionString), _time);
@@ -183,8 +183,8 @@ namespace Comms.Tests.Data
 
             var sqlite = ex.InnerException as SqliteException;
             Assert.IsNotNull(sqlite, "EF should wrap the underlying SqliteException.");
-            StringAssert.Contains(sqlite.Message, "MessageThreadId",
-                "Without the reconciler, persisting MessageThreadId must fail because the column is absent.");
+            StringAssert.Contains(sqlite.Message, "no column named",
+                "Without the reconciler, persisting a model column absent from the pre-existing table must fail.");
         }
 
         [TestMethod]

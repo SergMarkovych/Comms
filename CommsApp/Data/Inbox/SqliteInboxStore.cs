@@ -82,6 +82,7 @@ namespace Comms.App.Data.Inbox
                     Text = stamped.Text,
                     ReceivedAtUtc = stamped.ReceivedAtUtc,
                     MessageThreadId = stamped.MessageThreadId,
+                    ChannelId = stamped.ChannelId,
                 });
 
                 await context.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -185,6 +186,7 @@ namespace Comms.App.Data.Inbox
             Text = row.Text,
             ReceivedAtUtc = row.ReceivedAtUtc,
             MessageThreadId = row.MessageThreadId,
+            ChannelId = row.ChannelId,
         };
 
         private static InboxPollResult Empty(long cursor) => new()

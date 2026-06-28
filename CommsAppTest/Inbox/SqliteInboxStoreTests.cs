@@ -256,6 +256,31 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
+        public async Task EnqueueThenPoll_RoundTripsChannelId()
+        {
+            var store = NewStore();
+            var withChannel = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Goal,
+                Text = "project A goal",
+                ChannelId = "project-a",
+            };
+            var withoutChannel = Message("run-2", InboundKind.Goal, "legacy single-channel");
+
+            await store.EnqueueAsync(withChannel, CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(withoutChannel, CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Both enqueued messages should be returned.");
+            Assert.AreEqual("project-a", result.Messages[0].ChannelId,
+                "An explicit ChannelId must persist and round-trip through the SQLite store.");
+            Assert.IsNull(result.Messages[1].ChannelId,
+                "A message persisted without a channel must poll back as null (read as the default channel downstream).");
+        }
+
+        [TestMethod]
         [Timeout(15000)]
         public async Task ParkedPoll_WakesWhenMessageEnqueued()
         {
