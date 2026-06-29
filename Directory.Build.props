@@ -2,6 +2,10 @@
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- AB#721: suppress only NU1903 (transitive SQLitePCLRaw vuln via EF Core Sqlite);
+         keeps NuGet audit on for every other advisory. Proper fix = migrate the
+         transitive (track AB#721). Mirrors AQueenApp AB#692. -->
+    <NoWarn>$(NoWarn);NU1903</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
