@@ -64,6 +64,35 @@ namespace Comms.Tests.Channels.Telegram
             Assert.AreEqual(ChatId, sent.ChatId.ToString(), "Close must target the configured ChatId.");
         }
 
+        [TestMethod]
+        public async Task CreateAsync_TopicsUnsupported_NoOpsWithoutCallingTelegram()
+        {
+            var client = new FakeTelegramBotClient();
+            var service = new TelegramForumTopicService(
+                client, new TelegramChannelOptions("telegram", "bot-token", ChatId, supportsTopics: false));
+
+            var result = await service.CreateAsync("run-7 deploy", CancellationToken.None).ConfigureAwait(false);
+
+            Assert.IsTrue(result.IsSuccess, "A no-topic (DM) channel must succeed as a no-op.");
+            Assert.AreEqual(0, result.Value, "A no-op create returns thread id 0 (no topic).");
+            Assert.AreEqual(0, client.Requests.OfType<CreateForumTopicRequest>().Count(),
+                "A no-topic channel must not call Telegram to create a forum topic.");
+        }
+
+        [TestMethod]
+        public async Task CloseAsync_TopicsUnsupported_NoOpsWithoutCallingTelegram()
+        {
+            var client = new FakeTelegramBotClient();
+            var service = new TelegramForumTopicService(
+                client, new TelegramChannelOptions("telegram", "bot-token", ChatId, supportsTopics: false));
+
+            var result = await service.CloseAsync(4242, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.IsTrue(result.IsSuccess, "A no-topic (DM) channel close must succeed as a no-op.");
+            Assert.AreEqual(0, client.Requests.OfType<CloseForumTopicRequest>().Count(),
+                "A no-topic channel must not call Telegram to close a forum topic.");
+        }
+
         private static TelegramForumTopicService NewService(FakeTelegramBotClient client) =>
             new(client, new TelegramChannelOptions("telegram", "bot-token", ChatId));
 

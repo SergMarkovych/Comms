@@ -11,12 +11,20 @@ namespace Comms.App.Channels.Telegram
         TelegramChannelOptions options) : IForumTopicService
     {
         private readonly ChatId _chatId = ParseChatId(options.ChatId);
+        private readonly bool _supportsTopics = options.SupportsTopics;
 
         public async Task<Result<int>> CreateAsync(string name, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
                 return Result<int>.Fail("ERRTOP001", ErrorMessages.GenericError);
+            }
+
+            if (!_supportsTopics)
+            {
+                // DM (or any non-topic) channel: no forum topic; report success with no thread so the
+                // caller addresses the run in the chat directly rather than failing.
+                return Result<int>.Ok(0);
             }
 
             try
@@ -33,6 +41,11 @@ namespace Comms.App.Channels.Telegram
 
         public async Task<Result> CloseAsync(int messageThreadId, CancellationToken ct)
         {
+            if (!_supportsTopics)
+            {
+                return Result.Ok();
+            }
+
             try
             {
                 await client.CloseForumTopic(_chatId, messageThreadId, ct).ConfigureAwait(false);
