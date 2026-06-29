@@ -14,14 +14,14 @@ namespace Comms.App.Channels.Telegram
         IInboxStore inbox,
         ILogger<TelegramUpdateProcessor> logger) : ITelegramUpdateProcessor, IInboundReceiver
     {
-        public async Task ProcessUpdateAsync(Update update, ITelegramBotClient client, string ownerChatId, CancellationToken ct)
+        public async Task ProcessUpdateAsync(Update update, ITelegramBotClient client, string ownerChatId, string channelId, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(client);
 
             var message = update?.Message;
             if (message != null)
             {
-                await HandleOwnerMessageAsync(message, ownerChatId, ct).ConfigureAwait(false);
+                await HandleOwnerMessageAsync(message, ownerChatId, channelId, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -71,7 +71,7 @@ namespace Comms.App.Channels.Telegram
         // The inbound owner->AQueen path (ADR-0007). ChatId-only authz is the load-bearing control:
         // a message is enqueued ONLY when its chat id equals the channel's configured owner chat id.
         // Identity is taken from the Telegram-attested chat id, never from the message text.
-        private async Task HandleOwnerMessageAsync(Message message, string ownerChatId, CancellationToken ct)
+        private async Task HandleOwnerMessageAsync(Message message, string ownerChatId, string channelId, CancellationToken ct)
         {
             if (!IsFromOwner(message, ownerChatId))
             {
@@ -101,6 +101,7 @@ namespace Comms.App.Channels.Telegram
                     Kind = kind,
                     Text = text,
                     MessageThreadId = message.MessageThreadId,
+                    ChannelId = channelId,
                 },
                 ct).ConfigureAwait(false);
 

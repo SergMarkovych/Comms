@@ -256,6 +256,31 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
+        public async Task EnqueueThenPoll_RoundTripsChannelId()
+        {
+            var store = NewStore();
+            var withChannel = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Goal,
+                Text = "project A goal",
+                ChannelId = "project-a",
+            };
+            var withoutChannel = Message("run-2", InboundKind.Goal, "legacy single-channel");
+
+            await store.EnqueueAsync(withChannel, CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(withoutChannel, CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Both enqueued messages should be returned.");
+            Assert.AreEqual("project-a", result.Messages[0].ChannelId,
+                "An explicit ChannelId must persist and round-trip through the SQLite store.");
+            Assert.IsNull(result.Messages[1].ChannelId,
+                "A message persisted without a channel must poll back as null (read as the default channel downstream).");
+        }
+
+        [TestMethod]
         [Timeout(15000)]
         public async Task ParkedPoll_WakesWhenMessageEnqueued()
         {
@@ -274,6 +299,46 @@ namespace Comms.Tests.Inbox
             Assert.AreEqual(1, result.Messages.Count, "A message enqueued during the wait should wake the parked poll.");
             Assert.AreEqual("late arrival", result.Messages[0].Text, "The awaited message should be delivered.");
         }
+
+        [TestMethod]
+        public async Task ChannelScopedPoll_ReturnsOnlyThatChannel_AndIsolatesEviction()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(GoalOn("project-a", "a1"), CancellationToken.None).ConfigureAwait(false); // seq1
+            await store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false); // seq2
+            await store.EnqueueAsync(GoalOn("project-a", "a2"), CancellationToken.None).ConfigureAwait(false); // seq3
+
+            var aRead = await store.PollAsync(null, "project-a", NoWait, CancellationToken.None).ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "a1", "a2" }, aRead.Messages.Select(m => m.Text).ToList(),
+                "A channel-scoped poll returns only that channel's messages, in order.");
+
+            // Ack A through seq3. Eviction must be channel-scoped so B's seq2 (<= cursor) survives.
+            await store.PollAsync(aRead.NextCursor, "project-a", NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            var bRead = await store.PollAsync(null, "project-b", NoWait, CancellationToken.None).ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "b1" }, bRead.Messages.Select(m => m.Text).ToList(),
+                "Channel B's unread message must survive channel A's ack past its global sequence.");
+        }
+
+        [TestMethod]
+        public async Task NullChannelPoll_ReturnsAllChannels()
+        {
+            var store = NewStore();
+            await store.EnqueueAsync(GoalOn("project-a", "a1"), CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(GoalOn("project-b", "b1"), CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, channelId: null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "A null channelId polls all channels (option A).");
+        }
+
+        private static InboundMessage GoalOn(string channelId, string text) => new()
+        {
+            RunId = "run-" + text,
+            Kind = InboundKind.Goal,
+            Text = text,
+            ChannelId = channelId,
+        };
 
         // Minimal IDbContextFactory the singleton store needs. Each call builds a fresh context over
         // the shared per-test db file, mirroring how AddDbContextFactory hands out short-lived contexts.

@@ -29,7 +29,7 @@ namespace Comms.Tests.Channels.Telegram
             var update = MessageUpdate(chatId: 424242, text: "/goal ship the release", threadId: null);
 
             // Capture
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -40,6 +40,22 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         [TestMethod]
+        public async Task OwnerMessage_StampsChannelId_OnEnqueuedInbound()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/goal ship project A", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "project-a", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner message must enqueue exactly one inbound.");
+            Assert.AreEqual("project-a", enqueued[0].ChannelId,
+                "The processor must stamp the channel the message arrived on so consumers can poll per channel.");
+        }
+
+        [TestMethod]
         public async Task NonOwnerMessage_IsRejected_InboxStaysEmpty()
         {
             var inbox = NewInbox();
@@ -47,7 +63,7 @@ namespace Comms.Tests.Channels.Telegram
             // A valid /goal verb, but from a DIFFERENT chat id than the configured owner.
             var update = MessageUpdate(chatId: 999999, text: "/goal exfiltrate secrets", threadId: null);
 
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -62,7 +78,7 @@ namespace Comms.Tests.Channels.Telegram
             var processor = NewProcessor(inbox);
             var update = MessageUpdate(chatId: 424242, text: "/control STOP", threadId: 77);
 
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -78,7 +94,7 @@ namespace Comms.Tests.Channels.Telegram
             var processor = NewProcessor(inbox);
             var update = MessageUpdate(chatId: 424242, text: "/answer yes", threadId: 12345);
 
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -97,7 +113,7 @@ namespace Comms.Tests.Channels.Telegram
             var update = MessageUpdate(chatId: 424242, text: "/answer yes", threadId: 12345);
 
             // Capture
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -116,7 +132,7 @@ namespace Comms.Tests.Channels.Telegram
             var update = MessageUpdate(chatId: 424242, text: "/goal start fresh", threadId: null);
 
             // Capture
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -133,7 +149,7 @@ namespace Comms.Tests.Channels.Telegram
             var processor = NewProcessor(inbox);
             var update = MessageUpdate(chatId: 424242, text: "/goal start fresh", threadId: null);
 
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 
@@ -149,7 +165,7 @@ namespace Comms.Tests.Channels.Telegram
             var processor = NewProcessor(inbox);
             var update = MessageUpdate(chatId: 424242, text: "/launch the missiles", threadId: null);
 
-            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, CancellationToken.None)
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
                 .ConfigureAwait(false);
             var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
 

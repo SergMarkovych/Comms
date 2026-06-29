@@ -29,7 +29,7 @@ namespace Comms.App.Channels.Telegram
         }
 
         public Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, CancellationToken cancellationToken) =>
-            processor.ProcessUpdateAsync(update, botClient, channelOptions.ChatId, cancellationToken);
+            processor.ProcessUpdateAsync(update, botClient, channelOptions.ChatId, channelOptions.ChannelId, cancellationToken);
 
         public Task HandleErrorAsync(
             ITelegramBotClient botClient,

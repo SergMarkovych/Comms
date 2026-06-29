@@ -56,19 +56,22 @@ namespace Comms.App.Data.Inbox
             return Task.CompletedTask;
         }
 
-        public async Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct)
+        public Task<InboxPollResult> PollAsync(string afterCursor, TimeSpan maxWait, CancellationToken ct) =>
+            PollAsync(afterCursor, channelId: null, maxWait, ct);
+
+        public async Task<InboxPollResult> PollAsync(string afterCursor, string channelId, TimeSpan maxWait, CancellationToken ct)
         {
             var cursor = ParseCursor(afterCursor);
 
-            // Drop everything the consumer has acked (sequence <= cursor) before serving this poll,
-            // keeping the in-memory store bounded to unacked messages instead of the process lifetime.
-            EvictThrough(cursor);
+            // Drop everything this channel's consumer has acked (sequence <= cursor) before serving this
+            // poll. Scoped to channelId so an ack on one channel never evicts another channel's unread rows.
+            EvictThrough(cursor, channelId);
 
             var deadline = timeProvider.GetUtcNow() + maxWait;
 
             while (true)
             {
-                if (TryReadAfter(cursor, out var result))
+                if (TryReadAfter(cursor, channelId, out var result))
                 {
                     return result;
                 }
@@ -82,9 +85,9 @@ namespace Comms.App.Data.Inbox
                 Task arrival;
                 lock (_gate)
                 {
-                    // Re-check under the gate: a message may have landed between the read above and
-                    // here. If so, loop and serve it instead of parking against the new signal.
-                    if (_lastSequence > cursor)
+                    // Re-check under the gate, scoped to this channel: a newer message on a DIFFERENT
+                    // channel must not busy-loop a channel-scoped poll (the global _lastSequence would).
+                    if (HasNewerForChannelUnlocked(cursor, channelId))
                     {
                         continue;
                     }
@@ -110,17 +113,11 @@ namespace Comms.App.Data.Inbox
             }
         }
 
-        private bool TryReadAfter(long cursor, out InboxPollResult result)
+        private bool TryReadAfter(long cursor, string channelId, out InboxPollResult result)
         {
             lock (_gate)
             {
-                if (_lastSequence <= cursor)
-                {
-                    result = null;
-                    return false;
-                }
-
-                var messages = new List<InboundMessage>();
+                List<InboundMessage> messages = null;
                 long maxSeen = cursor;
                 foreach (var (sequence, message) in _bySequence)
                 {
@@ -129,8 +126,20 @@ namespace Comms.App.Data.Inbox
                         continue;
                     }
 
-                    messages.Add(message);
+                    if (channelId != null
+                        && !string.Equals(message.ChannelId, channelId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    (messages ??= []).Add(message);
                     maxSeen = sequence;
+                }
+
+                if (messages == null)
+                {
+                    result = null;
+                    return false;
                 }
 
                 result = new InboxPollResult
@@ -142,12 +151,34 @@ namespace Comms.App.Data.Inbox
             }
         }
 
+        // Caller MUST hold _gate. True when any unacked message newer than cursor matches the channel
+        // (channelId == null => any channel). Mirrors the read filter so a parked poll only re-loops
+        // when there is genuinely something for THIS channel, not merely a newer global sequence.
+        private bool HasNewerForChannelUnlocked(long cursor, string channelId)
+        {
+            foreach (var (sequence, message) in _bySequence)
+            {
+                if (sequence <= cursor)
+                {
+                    continue;
+                }
+
+                if (channelId == null
+                    || string.Equals(message.ChannelId, channelId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         // The supplied poll cursor is the consumer's consumed-watermark: by asking for messages
         // strictly after it, the single forward-only ADR-0007 consumer (AQueenApp) implicitly acks
         // everything at or below it. Removing those bounds the store to unacked messages. Entries
         // above the cursor are retained for at-least-once redelivery until a later poll moves past
         // them. (A blank/garbage cursor parses to 0 and acks nothing, so first polls evict nothing.)
-        private void EvictThrough(long cursor)
+        private void EvictThrough(long cursor, string channelId)
         {
             if (cursor <= 0)
             {
@@ -157,7 +188,7 @@ namespace Comms.App.Data.Inbox
             lock (_gate)
             {
                 List<long> acked = null;
-                foreach (var sequence in _bySequence.Keys)
+                foreach (var (sequence, message) in _bySequence)
                 {
                     if (sequence > cursor)
                     {
@@ -165,7 +196,13 @@ namespace Comms.App.Data.Inbox
                         break;
                     }
 
-                    (acked ??= new List<long>()).Add(sequence);
+                    if (channelId != null
+                        && !string.Equals(message.ChannelId, channelId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    (acked ??= []).Add(sequence);
                 }
 
                 if (acked == null)

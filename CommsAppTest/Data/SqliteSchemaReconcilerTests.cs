@@ -161,11 +161,50 @@ namespace Comms.Tests.Data
         }
 
         [TestMethod]
+        public async Task PreExistingInboxDb_AfterReconcile_RoundTripsChannelId()
+        {
+            // Guards the exact production heal path for the per-channel column: an existing inbox DB
+            // that predates ChannelId must have it ALTER-added by the reconciler so a per-channel
+            // enqueue round-trips. The fresh-DB round-trip test exercises the convention path, not this.
+            Seed(OldSchemaInboxMessages, InboxSequenceSchema);
+
+            using (var context = NewInboxContext())
+            {
+                SqliteSchemaReconciler.EnsureModelColumns(
+                    context, typeof(InboxRow), NullLogger.Instance);
+            }
+
+            using (var conn = new SqliteConnection(_connectionString))
+            {
+                conn.Open();
+                CollectionAssert.Contains(Columns(conn, "InboxMessages"), "ChannelId",
+                    "The reconciler must ALTER-add the ChannelId column to a pre-existing inbox table.");
+            }
+
+            var store = new SqliteInboxStore(new TestInboxContextFactory(_connectionString), _time);
+            var msg = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Goal,
+                Text = "project A goal",
+                ChannelId = "project-a",
+            };
+
+            await store.EnqueueAsync(msg, CancellationToken.None).ConfigureAwait(false);
+            var result = await store.PollAsync(null, TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count,
+                "The enqueued message should round-trip on the reconciled schema.");
+            Assert.AreEqual("project-a", result.Messages[0].ChannelId,
+                "ChannelId must persist through a DB whose table predated the column.");
+        }
+
+        [TestMethod]
         public async Task PreExistingInboxDb_WithoutReconcile_FailsOnMissingColumn()
         {
             // Proves the regression the reconciler exists to fix: an enqueue against the old schema
-            // (no MessageThreadId column) throws "no such column". This is the failure
-            // PreExistingInboxDb_AfterReconcile_RoundTripsMessageThreadId would hit without the heal.
+            // (missing the later-added nullable columns) throws "no column named ...". This is the
+            // failure PreExistingInboxDb_AfterReconcile_RoundTripsMessageThreadId would hit without the heal.
             Seed(OldSchemaInboxMessages, InboxSequenceSchema);
 
             var store = new SqliteInboxStore(new TestInboxContextFactory(_connectionString), _time);
@@ -183,15 +222,15 @@ namespace Comms.Tests.Data
 
             var sqlite = ex.InnerException as SqliteException;
             Assert.IsNotNull(sqlite, "EF should wrap the underlying SqliteException.");
-            StringAssert.Contains(sqlite.Message, "MessageThreadId",
-                "Without the reconciler, persisting MessageThreadId must fail because the column is absent.");
+            StringAssert.Contains(sqlite.Message, "no column named",
+                "Without the reconciler, persisting a model column absent from the pre-existing table must fail.");
         }
 
         [TestMethod]
         public void AddsArbitraryMissingNullableColumn_OnInbox()
         {
-            // The old inbox schema is missing exactly one nullable model column (MessageThreadId);
-            // the reconciler should add it from the model with zero column-specific code.
+            // The old inbox schema is missing nullable model columns (MessageThreadId, ChannelId);
+            // the reconciler should add them from the model with zero column-specific code.
             Seed(OldSchemaInboxMessages, InboxSequenceSchema);
 
             using (var context = NewInboxContext())

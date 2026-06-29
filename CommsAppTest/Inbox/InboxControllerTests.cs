@@ -4,7 +4,9 @@ using Comms.App.Data.Inbox;
 using Comms.Dto;
 using Comms.Models;
 using Comms.Tests.Store;
+using Comms.Types.Configurations;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Comms.Tests.Inbox
@@ -21,7 +23,44 @@ namespace Comms.Tests.Inbox
         {
             _time = new FixedTimeProvider(new DateTimeOffset(2026, 6, 6, 12, 0, 0, TimeSpan.Zero));
             _store = new InMemoryInboxStore(_time);
-            _controller = new InboxController(_store);
+            _controller = NewController(channelCount: 1);
+        }
+
+        private InboxController NewController(int channelCount)
+        {
+            var channels = new Dictionary<string, ChannelSettings>();
+            for (var i = 0; i < channelCount; i++)
+            {
+                channels["ch" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new ChannelSettings();
+            }
+
+            return new InboxController(_store, Options.Create(new CommsSettings { Channels = channels }));
+        }
+
+        [TestMethod]
+        public async Task Poll_AllChannels_WithMultipleChannels_Rejected400()
+        {
+            var controller = NewController(channelCount: 2);
+
+            var result = await controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var problem = result as ObjectResult;
+            Assert.IsNotNull(problem, $"An all-channels poll with >1 channel must be rejected; got {result.GetType().Name}.");
+            Assert.AreEqual(400, problem.StatusCode,
+                "An all-channels poll must be 400 with multiple channels (S1: prevents cross-channel eviction).");
+        }
+
+        [TestMethod]
+        public async Task Poll_AllChannels_WithSingleChannel_IsAllowed()
+        {
+            var controller = NewController(channelCount: 1);
+
+            var result = await controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<NoContentResult>(result,
+                $"A single-channel deployment keeps the legacy all-channels poll (empty inbox -> 204); got {result.GetType().Name}.");
         }
 
         [TestMethod]
@@ -35,7 +74,7 @@ namespace Comms.Tests.Inbox
             await _store.EnqueueAsync(message, CancellationToken.None).ConfigureAwait(false);
 
             // Action
-            var polled = await _controller.Poll(after: null, wait: 0, CancellationToken.None)
+            var polled = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert: GET -> 200 with the message
@@ -52,7 +91,7 @@ namespace Comms.Tests.Inbox
         public async Task Poll_EmptyInbox_ReturnsNoContent()
         {
             // Action: poll an empty inbox with zero wait
-            var polled = await _controller.Poll(after: null, wait: 0, CancellationToken.None)
+            var polled = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert
@@ -68,11 +107,11 @@ namespace Comms.Tests.Inbox
                 new InboundMessage { RunId = "r", Kind = InboundKind.Goal, Text = "first" },
                 CancellationToken.None).ConfigureAwait(false);
 
-            var first = await _controller.Poll(after: null, wait: 0, CancellationToken.None).ConfigureAwait(false);
+            var first = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None).ConfigureAwait(false);
             var firstBody = (first as OkObjectResult).Value as InboxPollResult;
 
             // Action: re-poll from the cursor with nothing newer
-            var second = await _controller.Poll(after: firstBody.NextCursor, wait: 0, CancellationToken.None)
+            var second = await _controller.Poll(after: firstBody.NextCursor, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             // Assert: the second poll sees nothing new -> 204

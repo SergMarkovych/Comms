@@ -4,6 +4,15 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
 
+  <!-- NU1903: SQLitePCLRaw.lib.e_sqlite3 2.1.11 (transitive via Microsoft.EntityFrameworkCore.Sqlite)
+       carries HIGH-severity advisory GHSA-2m69-gcr7-jv3q (SQLite < 3.50.2). No patched SQLitePCLRaw
+       version exists as of 2026-06-18, so with TreatWarningsAsErrors the restore audit fails CI on a
+       vuln we cannot yet remediate. Suppress THIS ONE advisory until a patched SQLitePCLRaw ships, then
+       remove this. Tracked in ADO (Comms security). Do NOT broaden to a blanket NuGetAudit=false. -->
+  <ItemGroup>
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-2m69-gcr7-jv3q" />
+  </ItemGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisMode>All</AnalysisMode>

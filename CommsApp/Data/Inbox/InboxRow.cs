@@ -23,5 +23,10 @@ namespace Comms.App.Data.Inbox
         public DateTimeOffset ReceivedAtUtc { get; set; }
 
         public int? MessageThreadId { get; set; }
+
+        // Nullable so SqliteSchemaReconciler can add it to a pre-existing table at startup (it refuses
+        // NOT NULL columns on a populated table). A null value is matched ONLY by an all-channels poll,
+        // never by a concrete-channel poll (see InboundMessage.ChannelId).
+        public string ChannelId { get; set; }
     }
 }

@@ -10,6 +10,6 @@ namespace Comms.App.Channels.Telegram
     // configured owner chat id — the ChatId-only authz gate for inbound messages (ADR-0007).
     public interface ITelegramUpdateProcessor
     {
-        Task ProcessUpdateAsync(Update update, ITelegramBotClient client, string ownerChatId, CancellationToken ct);
+        Task ProcessUpdateAsync(Update update, ITelegramBotClient client, string ownerChatId, string channelId, CancellationToken ct);
     }
 }
