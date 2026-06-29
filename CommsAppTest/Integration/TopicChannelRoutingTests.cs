@@ -72,6 +72,13 @@ namespace Comms.Tests.Integration
                 $"An unknown channelId must surface as a handled 400, not a raw 500; got {(int)response.StatusCode}.");
             Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType,
                 "The 400 must be a handled RFC7807 problem (the GlobalExceptionHandler path).");
+
+            // Distinguish the routing 400 from an [ApiController] validation 400: the exception-handler
+            // ProblemDetails carries no "errors" map, whereas a ValidationProblemDetails would.
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            Assert.IsFalse(document.RootElement.TryGetProperty("errors", out _),
+                $"An unknown-channel 400 must be the exception-handler ProblemDetails, not a validation error map; body was: {body}");
         }
 
         [TestMethod]
@@ -88,6 +95,22 @@ namespace Comms.Tests.Integration
                 $"A valid no-channel CreateTopic must route to the default service, not 400; got {(int)response.StatusCode}.");
             Assert.AreNotEqual(HttpStatusCode.Unauthorized, response.StatusCode,
                 "The configured API key must authenticate the request.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_EmptyChannelId_UsesDefaultService_NotBadRequest()
+        {
+            using var factory = CreateFactory();
+            using var client = AuthenticatedClient(factory);
+
+            // A present-but-empty channelId must normalize to null (default service), not hit
+            // factory.Get("") -> UnknownChannelException -> 400.
+            var response = await client.PostAsJsonAsync(
+                "/api/comms/topics",
+                new { runId = "run-1", name = "topic", channelId = "" }).ConfigureAwait(false);
+
+            Assert.AreNotEqual(HttpStatusCode.BadRequest, response.StatusCode,
+                $"An empty channelId must normalize to the default service, not 400; got {(int)response.StatusCode}.");
         }
     }
 }
