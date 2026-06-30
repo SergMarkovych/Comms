@@ -52,7 +52,7 @@ namespace Comms.Tests.Health
             using var factory = CreateFactory();
             using var client = factory.CreateClient();
 
-            var response = await client.GetAsync(LivePath).ConfigureAwait(false);
+            var response = await client.GetAsync(new Uri(LivePath, UriKind.Relative)).ConfigureAwait(false);
 
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode,
                 $"The liveness probe must report healthy independent of dependencies; got {(int)response.StatusCode}.");
@@ -81,7 +81,7 @@ namespace Comms.Tests.Health
                     pendingConnectionStringOverride: $"Data Source={reachablePath}");
                 using var client = factory.CreateClient();
 
-                var response = await client.GetAsync(ReadyPath).ConfigureAwait(false);
+                var response = await client.GetAsync(new Uri(ReadyPath, UriKind.Relative)).ConfigureAwait(false);
 
                 Assert.AreEqual(HttpStatusCode.OK, response.StatusCode,
                     $"Readiness must report healthy when the pending-store database is reachable; got {(int)response.StatusCode}.");
@@ -113,7 +113,7 @@ namespace Comms.Tests.Health
             });
             using var client = factory.CreateClient();
 
-            var response = await client.GetAsync(ReadyPath).ConfigureAwait(false);
+            var response = await client.GetAsync(new Uri(ReadyPath, UriKind.Relative)).ConfigureAwait(false);
 
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode,
                 $"The in-memory store is always reachable, so readiness must report healthy; got {(int)response.StatusCode}.");
@@ -135,7 +135,7 @@ namespace Comms.Tests.Health
             using var factory = CreateFactory(pendingConnectionStringOverride: brokenConnectionString);
             using var client = factory.CreateClient();
 
-            var response = await client.GetAsync(ReadyPath).ConfigureAwait(false);
+            var response = await client.GetAsync(new Uri(ReadyPath, UriKind.Relative)).ConfigureAwait(false);
 
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode,
                 $"Readiness must report 503 when the pending-store database cannot be opened; got {(int)response.StatusCode}.");
