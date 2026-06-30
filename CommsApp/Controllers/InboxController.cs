@@ -1,8 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Comms.App.Abstractions;
-using Comms.Types.Configurations;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace Comms.App.Controllers
 {
@@ -14,12 +13,10 @@ namespace Comms.App.Controllers
     // (ADR-0008), the same posture that protects CommsController.
     [ApiController]
     [Route("api/comms/inbox")]
-    public class InboxController(IInboxStore inbox, IOptions<CommsSettings> settings) : ControllerBase
+    public class InboxController(IInboxStore inbox, IChannelAccessAuthorizer authorizer) : ControllerBase
     {
         private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
-
-        private readonly int _channelCount = settings.Value.Channels?.Count ?? 0;
 
         [HttpGet]
         public async Task<IActionResult> Poll(
@@ -33,16 +30,14 @@ namespace Comms.App.Controllers
             // the filtered path and match zero rows (silent non-delivery + no eviction), so normalize "".
             var scopedChannel = string.IsNullOrEmpty(channelId) ? null : channelId;
 
-            // Security (AB#700 review S1): an all-channels poll evicts acked rows across EVERY channel,
-            // so with multiple channels sharing the inbox one consumer could destroy another channel's
-            // unread messages with an oversized cursor. Once >1 channel is configured, require an explicit
-            // channelId. A single-channel deployment keeps the legacy all-channels behavior (null == its
-            // only channel), so the existing consumer is unaffected.
-            if (scopedChannel == null && _channelCount > 1)
+            // Channel-scoped authorization (AB#718) governs the all-channels poll, subsuming the former
+            // S1 channel-count guard: an all-channels poll (null) evicts acked rows across EVERY channel,
+            // so only the admin key may run it. A per-channel key may poll ONLY its own channel; any other
+            // target (a foreign channel, or all-channels) => 403. Back-compat: a single admin key issues
+            // the "*" claim and reaches everything, so the legacy all-channels consumer is unaffected.
+            if (!authorizer.IsAuthorized(User, scopedChannel))
             {
-                return Problem(
-                    detail: "channelId is required when more than one channel is configured.",
-                    statusCode: 400);
+                return StatusCode(StatusCodes.Status403Forbidden);
             }
 
             var result = await inbox.PollAsync(after, scopedChannel, ClampWait(wait), ct).ConfigureAwait(false);
