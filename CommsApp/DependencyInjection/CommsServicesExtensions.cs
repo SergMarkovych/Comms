@@ -12,5 +12,7 @@ public static partial class ServicesExtensions
         services.AddSingleton<IForumTopicFactory, ForumTopicFactory>();
 
         services.AddSingleton<ICorrelationTokenService, CorrelationTokenService>();
+
+        services.AddSingleton<IChannelAccessAuthorizer, ChannelAccessAuthorizer>();
     }
 }

@@ -2,10 +2,13 @@ using Comms.App.Abstractions;
 using Comms.App.Business.Comms;
 using Comms.App.Controllers;
 using Comms.App.Engine;
+using Comms.App.Services;
 using Comms.Dto;
 using Comms.Models;
-using Microsoft.AspNetCore.Http;
+using Comms.Tests.TestSupport;
+using Comms.Types.Configurations;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Comms.Tests.Business.Comms
@@ -21,6 +24,7 @@ namespace Comms.Tests.Business.Comms
         private ICorrelationTokenService _tokenService;
         private CommsController _controller;
         private StubForumTopicFactory _topicFactory;
+        private IPendingRequestStore _store;
 
         [TestInitialize]
         public void Initialize()
@@ -30,9 +34,14 @@ namespace Comms.Tests.Business.Comms
             _engine = _host.GetRequiredService<IApprovalEngine>();
             _tokenService = _host.GetRequiredService<ICorrelationTokenService>();
             _topicFactory = new StubForumTopicFactory(_host.FakeForumTopics);
-            _controller = new CommsController(_facade, _host.FakeForumTopics, _topicFactory)
+            _store = _host.GetRequiredService<IPendingRequestStore>();
+            var settings = Options.Create(new CommsSettings { DefaultChannel = CommsTestHost.ChannelId });
+            _controller = new CommsController(
+                _facade, _host.FakeForumTopics, _topicFactory, new ChannelAccessAuthorizer(), _store, settings)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+                // The admin identity ("*" channel) mirrors a single-admin-key deployment, which reaches
+                // every channel — the back-compat path these tests exercise.
+                ControllerContext = TestPrincipals.ContextFor(TestPrincipals.Admin()),
             };
         }
 
@@ -210,11 +219,122 @@ namespace Comms.Tests.Business.Comms
         }
 
         [TestMethod]
+        public async Task CreateTopic_ForeignChannel_WithChannelKey_Forbidden403()
+        {
+            var controller = ChannelScopedController("cha");
+
+            var result = await controller.CreateTopic(
+                new CreateTopicRequest { RunId = "run-1", Name = "topic", ChannelId = "chb" })
+                .ConfigureAwait(false);
+
+            AssertForbidden(result);
+            Assert.AreEqual(0, _host.FakeForumTopics.Created.Count,
+                "A forbidden CreateTopic must never reach the forum-topic service.");
+        }
+
+        [TestMethod]
+        public async Task Notify_ForeignChannel_WithChannelKey_Forbidden403()
+        {
+            var controller = ChannelScopedController("cha");
+
+            var result = await controller.Notify(new NotifyMessage { Text = "hi", ChannelId = "chb" })
+                .ConfigureAwait(false);
+
+            AssertForbidden(result);
+            Assert.AreEqual(0, _host.FakeChannel.Sent.Count,
+                "A forbidden Notify must never reach the channel.");
+        }
+
+        [TestMethod]
+        public async Task CreateTopic_OwnChannel_WithChannelKey_NotForbidden()
+        {
+            var controller = ChannelScopedController("project-x");
+
+            var result = await controller.CreateTopic(
+                new CreateTopicRequest { RunId = "run-1", Name = "topic", ChannelId = "project-x" })
+                .ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<OkObjectResult>(result,
+                $"A per-channel key acting on its OWN channel must be allowed; got {result.GetType().Name}.");
+        }
+
+        private CommsController ChannelScopedController(string channel)
+        {
+            var settings = Options.Create(new CommsSettings { DefaultChannel = CommsTestHost.ChannelId });
+            return new CommsController(
+                _facade, _host.FakeForumTopics, _topicFactory, new ChannelAccessAuthorizer(), _store, settings)
+            {
+                ControllerContext = TestPrincipals.ContextFor(TestPrincipals.ForChannel(channel)),
+            };
+        }
+
+        private static void AssertForbidden(IActionResult result)
+        {
+            var status = result as StatusCodeResult;
+            Assert.IsNotNull(status, $"Expected a 403 StatusCodeResult; got {result.GetType().Name}.");
+            Assert.AreEqual(403, status.StatusCode, "A cross-channel operation must be forbidden (403).");
+        }
+
+        [TestMethod]
+        public async Task GetStatus_ForeignChannelRequest_WithChannelKey_Returns404()
+        {
+            // The request is stored under CommsTestHost.ChannelId ("telegram"); a key for another channel
+            // must not be able to read it — and gets the SAME NotFound an unknown id returns (no probe).
+            var created = await _facade.CreateRequest(Request("scoped?")).ConfigureAwait(false);
+            var controller = ChannelScopedController("other-channel");
+
+            var result = await controller.GetStatus(created.Value.RequestId).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<NotFoundResult>(result,
+                $"A cross-channel GetStatus must be an indistinguishable 404; got {result.GetType().Name}.");
+        }
+
+        [TestMethod]
+        public async Task GetStatus_OwnChannelRequest_WithChannelKey_IsReturned()
+        {
+            var created = await _facade.CreateRequest(Request("scoped?")).ConfigureAwait(false);
+            var controller = ChannelScopedController(CommsTestHost.ChannelId);
+
+            var result = await controller.GetStatus(created.Value.RequestId).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<OkObjectResult>(result,
+                $"A key for the request's OWN channel must read it (200); got {result.GetType().Name}.");
+        }
+
+        [TestMethod]
+        public async Task GetAnswer_ForeignChannelRequest_WithChannelKey_Returns404()
+        {
+            var created = await _facade.CreateRequest(Request("scoped?")).ConfigureAwait(false);
+            var controller = ChannelScopedController("other-channel");
+
+            var result = await controller.GetAnswer(created.Value.RequestId, wait: 0).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<NotFoundResult>(result,
+                $"A cross-channel GetAnswer must be an indistinguishable 404 (before the long-poll); got {result.GetType().Name}.");
+        }
+
+        [TestMethod]
+        public async Task GetAnswer_OwnChannelRequest_WithChannelKey_NotForbidden()
+        {
+            var created = await _facade.CreateRequest(Request("scoped?")).ConfigureAwait(false);
+            var controller = ChannelScopedController(CommsTestHost.ChannelId);
+
+            var result = await controller.GetAnswer(created.Value.RequestId, wait: 0).ConfigureAwait(false);
+
+            // Pending => 204, the success path; the point is it is NOT the 404 gate.
+            Assert.IsInstanceOfType<NoContentResult>(result,
+                $"A key for the request's OWN channel must reach the answer poll (pending -> 204); got {result.GetType().Name}.");
+        }
+
+        [TestMethod]
         public async Task GetStatus_UnknownRequest_ReturnsNotFound()
         {
             var actionResult = await _controller.GetStatus(Guid.NewGuid()).ConfigureAwait(false);
 
-            Assert.IsInstanceOfType<NotFoundObjectResult>(actionResult,
+            // An unknown id now short-circuits to a bodyless NotFound at the channel-scope gate (the row
+            // load returns null), kept identical to the cross-channel NotFound so the two are
+            // indistinguishable. Still a 404 — the contract under test.
+            Assert.IsInstanceOfType<NotFoundResult>(actionResult,
                 $"Unknown request should map to 404; got {actionResult.GetType().Name}.");
         }
 

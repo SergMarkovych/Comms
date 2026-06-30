@@ -1,12 +1,14 @@
+using System.Security.Claims;
 using Comms.App.Abstractions;
 using Comms.App.Controllers;
 using Comms.App.Data.Inbox;
+using Comms.App.Services;
 using Comms.Dto;
 using Comms.Models;
 using Comms.Tests.Store;
-using Comms.Types.Configurations;
+using Comms.Tests.TestSupport;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Comms.Tests.Inbox
@@ -23,44 +25,74 @@ namespace Comms.Tests.Inbox
         {
             _time = new FixedTimeProvider(new DateTimeOffset(2026, 6, 6, 12, 0, 0, TimeSpan.Zero));
             _store = new InMemoryInboxStore(_time);
-            _controller = NewController(channelCount: 1);
+
+            // Default to the admin identity ("*" channel), mirroring a single-admin-key deployment that
+            // reaches every channel — the back-compat path the legacy poll tests below exercise.
+            _controller = NewController(TestPrincipals.Admin());
         }
 
-        private InboxController NewController(int channelCount)
+        private InboxController NewController(ClaimsPrincipal user)
         {
-            var channels = new Dictionary<string, ChannelSettings>();
-            for (var i = 0; i < channelCount; i++)
+            return new InboxController(_store, new ChannelAccessAuthorizer())
             {
-                channels["ch" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new ChannelSettings();
-            }
-
-            return new InboxController(_store, Options.Create(new CommsSettings { Channels = channels }));
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext { User = user },
+                },
+            };
         }
 
         [TestMethod]
-        public async Task Poll_AllChannels_WithMultipleChannels_Rejected400()
+        public async Task Poll_AllChannels_AsAdmin_IsAllowed()
         {
-            var controller = NewController(channelCount: 2);
-
-            var result = await controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
-                .ConfigureAwait(false);
-
-            var problem = result as ObjectResult;
-            Assert.IsNotNull(problem, $"An all-channels poll with >1 channel must be rejected; got {result.GetType().Name}.");
-            Assert.AreEqual(400, problem.StatusCode,
-                "An all-channels poll must be 400 with multiple channels (S1: prevents cross-channel eviction).");
-        }
-
-        [TestMethod]
-        public async Task Poll_AllChannels_WithSingleChannel_IsAllowed()
-        {
-            var controller = NewController(channelCount: 1);
-
-            var result = await controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
+            // AB#718: the all-channels poll is now admin-governed (it evicts across every channel), which
+            // subsumes the former S1 channel-count guard. The admin key reaches it regardless of how many
+            // channels exist, so the legacy all-channels consumer (single admin key) is unaffected.
+            var result = await _controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
                 .ConfigureAwait(false);
 
             Assert.IsInstanceOfType<NoContentResult>(result,
-                $"A single-channel deployment keeps the legacy all-channels poll (empty inbox -> 204); got {result.GetType().Name}.");
+                $"The admin identity must be allowed the all-channels poll (empty inbox -> 204); got {result.GetType().Name}.");
+        }
+
+        [TestMethod]
+        public async Task Poll_AllChannels_WithChannelKey_Forbidden403()
+        {
+            var controller = NewController(TestPrincipals.ForChannel("cha"));
+
+            var result = await controller.Poll(after: null, wait: 0, channelId: null, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var status = result as StatusCodeResult;
+            Assert.IsNotNull(status, $"A per-channel key's all-channels poll must be forbidden; got {result.GetType().Name}.");
+            Assert.AreEqual(StatusCodes.Status403Forbidden, status.StatusCode,
+                "A per-channel key may never run the admin-only all-channels poll.");
+        }
+
+        [TestMethod]
+        public async Task Poll_ForeignChannel_WithChannelKey_Forbidden403()
+        {
+            var controller = NewController(TestPrincipals.ForChannel("cha"));
+
+            var result = await controller.Poll(after: null, wait: 0, channelId: "chb", CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var status = result as StatusCodeResult;
+            Assert.IsNotNull(status, $"Polling a foreign channel must be forbidden; got {result.GetType().Name}.");
+            Assert.AreEqual(StatusCodes.Status403Forbidden, status.StatusCode,
+                "A per-channel key polling another channel must be 403.");
+        }
+
+        [TestMethod]
+        public async Task Poll_OwnChannel_WithChannelKey_IsAllowed()
+        {
+            var controller = NewController(TestPrincipals.ForChannel("cha"));
+
+            var result = await controller.Poll(after: null, wait: 0, channelId: "cha", CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.IsInstanceOfType<NoContentResult>(result,
+                $"A per-channel key polling its OWN channel must be allowed (empty inbox -> 204); got {result.GetType().Name}.");
         }
 
         [TestMethod]

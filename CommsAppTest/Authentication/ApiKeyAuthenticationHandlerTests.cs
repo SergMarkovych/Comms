@@ -85,13 +85,86 @@ namespace Comms.Tests.Authentication
             Assert.IsFalse(result.Succeeded, "An unconfigured key must never authenticate, even with a header.");
         }
 
+        // AB#718: the admin key issues the all-channels ("*") claim.
+        [TestMethod]
+        public async Task AdminKey_Succeeds_WithStarChannelClaim()
+        {
+            var (handler, _) = await BuildAsync(ConfiguredKey, apiKey: ConfiguredKey).ConfigureAwait(false);
+
+            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
+
+            Assert.IsTrue(result.Succeeded, "The admin key must authenticate.");
+            Assert.AreEqual(
+                ApiKeyAuthenticationHandler.AdminChannel,
+                result.Principal.FindFirst(ApiKeyAuthenticationHandler.ChannelClaim)?.Value,
+                "The admin key must carry the all-channels '*' claim.");
+        }
+
+        // A per-channel key authenticates and carries ITS channel as the claim.
+        [TestMethod]
+        public async Task ChannelKey_Succeeds_WithItsOwnChannelClaim()
+        {
+            var (handler, _) = await BuildAsync(
+                ConfiguredKey,
+                apiKey: "key-for-cha",
+                channelKeys: new() { ["cha"] = "key-for-cha", ["chb"] = "key-for-chb" })
+                .ConfigureAwait(false);
+
+            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
+
+            Assert.IsTrue(result.Succeeded, "A valid per-channel key must authenticate.");
+            Assert.AreEqual(
+                "cha",
+                result.Principal.FindFirst(ApiKeyAuthenticationHandler.ChannelClaim)?.Value,
+                "A per-channel key must carry its own channelId as the claim, not '*'.");
+        }
+
+        // An unknown key (matching neither admin nor any channel) Fails.
+        [TestMethod]
+        public async Task UnknownKey_Fails()
+        {
+            var (handler, _) = await BuildAsync(
+                ConfiguredKey,
+                apiKey: "totally-unknown-key",
+                channelKeys: new() { ["cha"] = "key-for-cha" })
+                .ConfigureAwait(false);
+
+            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
+
+            Assert.IsTrue(result.Failure != null, "A key matching nothing must Fail.");
+            Assert.IsFalse(result.Succeeded, "An unknown key must not authenticate.");
+        }
+
+        // Fail-closed only when there is NO valid key at all: an empty admin key but a configured channel
+        // key still authenticates that channel's holder (the gate is open for channel keys, not for nobody).
+        [TestMethod]
+        public async Task EmptyAdminKey_WithChannelKey_StillAuthenticatesChannelKey()
+        {
+            var (handler, _) = await BuildAsync(
+                configuredApiKey: string.Empty,
+                apiKey: "key-for-cha",
+                channelKeys: new() { ["cha"] = "key-for-cha" })
+                .ConfigureAwait(false);
+
+            var result = await handler.AuthenticateAsync().ConfigureAwait(false);
+
+            Assert.IsTrue(result.Succeeded,
+                "With an empty admin key but a configured channel key, the channel key must still authenticate.");
+            Assert.AreEqual(
+                "cha",
+                result.Principal.FindFirst(ApiKeyAuthenticationHandler.ChannelClaim)?.Value,
+                "The channel-key holder must carry its channel claim even when the admin key is empty.");
+        }
+
         private static async Task<(ApiKeyAuthenticationHandler Handler, HttpContext Context)> BuildAsync(
             string configuredApiKey,
-            string apiKey)
+            string apiKey,
+            Dictionary<string, string> channelKeys = null)
         {
             var options = new ApiKeyAuthenticationSchemeOptions
             {
                 ConfiguredApiKey = configuredApiKey,
+                ChannelKeys = channelKeys ?? [],
             };
 
             var monitor = new StaticOptionsMonitor<ApiKeyAuthenticationSchemeOptions>(options);
