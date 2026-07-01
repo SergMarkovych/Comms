@@ -14,8 +14,3 @@ dotnet_diagnostic.CA2234.severity = none
 # CA2100: SqliteCommand.CommandText review. The schema / PRAGMA SQL in the test helpers is a
 # test-controlled compile-time constant, never user input — the injection rule does not apply.
 dotnet_diagnostic.CA2100.severity = none
-
-# CA2025: ensure tasks using IDisposable complete before disposal. The resilience tests await their
-# assertion before the handler is disposed; the analyzer cannot see the ordering across the test
-# helper. Relaxed for tests; tracked for a proper review (see ADO follow-up) since it is a real rule.
-dotnet_diagnostic.CA2025.severity = none

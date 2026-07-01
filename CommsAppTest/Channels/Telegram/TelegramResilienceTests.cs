@@ -28,9 +28,10 @@ namespace Comms.Tests.Channels.Telegram
             {
                 if (index == 0)
                 {
-                    var tooMany = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
-                    tooMany.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero);
-                    return Task.FromResult(tooMany);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    {
+                        Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero) },
+                    });
                 }
 
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
@@ -73,11 +74,10 @@ namespace Comms.Tests.Channels.Telegram
             // Persistent 429 with Retry-After:0 keeps it fast; after MaxRetryAttempts=3 the pipeline must
             // stop and surface the last response rather than retry forever. 1 initial + 3 retries = 4 calls.
             var handler = new StubHttpMessageHandler((request, index, ct) =>
-            {
-                var tooMany = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
-                tooMany.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero);
-                return Task.FromResult(tooMany);
-            });
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero) },
+                }));
 
             using var client = BuildNamedClientFromRealRegistration(handler);
 
