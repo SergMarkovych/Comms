@@ -17,6 +17,10 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.3" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.3" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.3" />
+    <!-- AB#723: explicit patched SQLitePCLRaw bundle (SQLite >= 3.50.2) overrides the vulnerable
+         transitive lib.e_sqlite3 2.1.11 (GHSA-2m69-gcr7-jv3q). Mirrors AQueenApp AB#693. Remove once
+         EF Core Sqlite ships a non-vulnerable transitive chain (AQueenApp AB#699 analog). -->
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.3" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.3" />
   </ItemGroup>
