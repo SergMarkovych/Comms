@@ -103,7 +103,9 @@ public static partial class ServicesExtensions
             channelId,
             (sp, key) => new TelegramNotificationChannel(
                 sp.GetRequiredKeyedService<ITelegramBotClient>(key),
-                sp.GetRequiredKeyedService<TelegramChannelOptions>(key)));
+                sp.GetRequiredKeyedService<TelegramChannelOptions>(key),
+                sp.GetRequiredService<ISentMessageStore>(),
+                sp.GetRequiredService<ILogger<TelegramNotificationChannel>>()));
 
         services.AddKeyedSingleton<IForumTopicService>(
             channelId,

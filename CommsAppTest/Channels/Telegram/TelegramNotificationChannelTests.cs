@@ -1,9 +1,11 @@
 using System.Text;
 using Comms.App.Abstractions;
 using Comms.App.Channels.Telegram;
+using Comms.App.Data.Sent;
 using Comms.App.Services;
 using Comms.Models;
 using Comms.Types.Configurations;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Telegram.Bot.Requests;
 using Telegram.Bot.Types.ReplyMarkups;
@@ -162,7 +164,11 @@ namespace Comms.Tests.Channels.Telegram
         }
 
         private static TelegramNotificationChannel NewChannel(FakeTelegramBotClient client) =>
-            new(client, new TelegramChannelOptions("telegram", "bot-token", ChatId));
+            new(
+                client,
+                new TelegramChannelOptions("telegram", "bot-token", ChatId),
+                new InMemorySentMessageStore(TimeProvider.System),
+                NullLogger<TelegramNotificationChannel>.Instance);
 
         private static ICorrelationTokenService NewTokenService() =>
             new CorrelationTokenService(Options.Create(new CommsSettings
