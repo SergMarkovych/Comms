@@ -19,5 +19,7 @@ namespace Comms.Types.Configurations
         public Dictionary<string, ChannelSettings> Channels { get; set; } = [];
 
         public RequestOptions Requests { get; set; } = new();
+
+        public SentOptions Sent { get; set; } = new();
     }
 }

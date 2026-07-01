@@ -1,7 +1,9 @@
 using Comms.App.Abstractions;
 using Comms.App.Data.Sent;
+using Comms.App.Engine;
 using Comms.Types.Configurations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 
 namespace Comms.App.DependencyInjection;
 
@@ -27,5 +29,9 @@ public static partial class ServicesExtensions
 
         services.AddDbContextFactory<SentMessageContext>(options => options.UseSqlite(connectionString));
         services.AddSingleton<ISentMessageStore, SqliteSentMessageStore>();
+
+        // AB#758: age-based retention only applies to the durable SQLite store; InMemory has no
+        // unbounded-DB problem, so the sweeper is not registered there.
+        services.AddHostedService<SentRetentionSweeper>();
     }
 }
