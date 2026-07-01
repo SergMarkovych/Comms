@@ -78,6 +78,12 @@ namespace CommsApp
                         sentContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
                         SqliteSchemaReconciler.EnsureModelColumns(
                             sentContext, typeof(SentMessageRow), schemaLogger);
+
+                        // AB#758: the reconciler adds missing columns only, not indexes. The retention
+                        // sweep filters on SentAt, so ensure its index exists on pre-existing DBs too
+                        // (fresh DBs get it from OnModelCreating via EnsureCreated above).
+                        sentContext.Database.ExecuteSqlRaw(
+                            "CREATE INDEX IF NOT EXISTS \"ix_SentMessages_SentAt\" ON \"SentMessages\" (\"SentAt\");");
                     }
                 }
 

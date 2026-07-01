@@ -43,6 +43,14 @@ namespace Comms.App.Configuration
                 }
             }
 
+            // AB#758: the retention sweeper's PeriodicTimer requires a strictly positive interval.
+            // RetentionDays <= 0 is a valid config (retention disabled), so only the interval is bound.
+            if (options.Sent.SweepInterval <= TimeSpan.Zero)
+            {
+                failures.Add(
+                    "Comms.Sent.SweepInterval must be greater than zero (the retention sweep period).");
+            }
+
             return failures.Count > 0
                 ? ValidateOptionsResult.Fail(failures)
                 : ValidateOptionsResult.Success;

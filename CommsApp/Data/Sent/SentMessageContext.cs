@@ -18,6 +18,8 @@ namespace Comms.App.Data.Sent
                 entity.HasKey(x => x.Id);
                 entity.Property(x => x.Id).ValueGeneratedNever();
                 entity.HasIndex(x => x.ChannelId);
+                // AB#758: age-based retention sweeps on SentAt (WHERE SentAt < cutoff).
+                entity.HasIndex(x => x.SentAt);
             });
         }
     }
