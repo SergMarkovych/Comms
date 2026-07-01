@@ -7,5 +7,7 @@ namespace Comms.App.Abstractions
         Task RecordAsync(SentMessage sent, CancellationToken ct);
 
         Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, CancellationToken ct);
+
+        Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, int limit, CancellationToken ct);
     }
 }

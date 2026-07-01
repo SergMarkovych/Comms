@@ -44,7 +44,7 @@ namespace Comms.App.Channels.Telegram
             var chatId = sent.Chat?.Id ?? _chatId.Identifier ?? 0L;
 
             logger.LogInformation(
-                "Sent to chat {ChatId}: message_id={MessageId} text={Text}", chatId, sent.MessageId, text);
+                "Sent to chat {ChatId}: message_id={MessageId}", chatId, sent.MessageId);
 
             try
             {

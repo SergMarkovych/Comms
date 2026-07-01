@@ -17,6 +17,7 @@ namespace Comms.App.Data.Sent
                 entity.ToTable("SentMessages");
                 entity.HasKey(x => x.Id);
                 entity.Property(x => x.Id).ValueGeneratedNever();
+                entity.HasIndex(x => x.ChannelId);
             });
         }
     }

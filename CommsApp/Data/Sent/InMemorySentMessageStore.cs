@@ -25,14 +25,19 @@ namespace Comms.App.Data.Sent
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, CancellationToken ct)
+        public Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, CancellationToken ct) =>
+            ReadAsync(channelId, SentMessageReadDefaults.Limit, ct);
+
+        public Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, int limit, CancellationToken ct)
         {
             lock (_gate)
             {
                 IReadOnlyList<SentMessage> result = _messages
                     .Where(m => channelId == null
                         || string.Equals(m.ChannelId, channelId, StringComparison.Ordinal))
-                    .OrderBy(m => m.SentAt)
+                    .OrderByDescending(m => m.SentAt)
+                    .ThenByDescending(m => m.MessageId)
+                    .Take(limit)
                     .ToList();
 
                 return Task.FromResult(result);

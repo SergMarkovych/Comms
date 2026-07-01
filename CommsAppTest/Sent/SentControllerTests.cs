@@ -52,7 +52,7 @@ namespace Comms.Tests.Sent
         [TestMethod]
         public async Task List_AllChannels_AsAdmin_ReturnsEveryChannel()
         {
-            var result = await _controller.List(channelId: null, CancellationToken.None).ConfigureAwait(false);
+            var result = await _controller.List(channelId: null, take: null, CancellationToken.None).ConfigureAwait(false);
 
             var ok = result as OkObjectResult;
             Assert.IsNotNull(ok, $"Admin's all-channels read should return 200; got {result.GetType().Name}.");
@@ -66,7 +66,7 @@ namespace Comms.Tests.Sent
         {
             var controller = NewController(TestPrincipals.ForChannel("cha"));
 
-            var result = await controller.List(channelId: "cha", CancellationToken.None).ConfigureAwait(false);
+            var result = await controller.List(channelId: "cha", take: null, CancellationToken.None).ConfigureAwait(false);
 
             var ok = result as OkObjectResult;
             Assert.IsNotNull(ok, $"A per-channel key reading its own channel should return 200; got {result.GetType().Name}.");
@@ -81,7 +81,7 @@ namespace Comms.Tests.Sent
         {
             var controller = NewController(TestPrincipals.ForChannel("cha"));
 
-            var result = await controller.List(channelId: "chb", CancellationToken.None).ConfigureAwait(false);
+            var result = await controller.List(channelId: "chb", take: null, CancellationToken.None).ConfigureAwait(false);
 
             var status = result as StatusCodeResult;
             Assert.IsNotNull(status, $"Reading a foreign channel must be forbidden; got {result.GetType().Name}.");
@@ -94,7 +94,7 @@ namespace Comms.Tests.Sent
         {
             var controller = NewController(TestPrincipals.ForChannel("cha"));
 
-            var result = await controller.List(channelId: null, CancellationToken.None).ConfigureAwait(false);
+            var result = await controller.List(channelId: null, take: null, CancellationToken.None).ConfigureAwait(false);
 
             var status = result as StatusCodeResult;
             Assert.IsNotNull(status, $"A per-channel key's all-channels read must be forbidden; got {result.GetType().Name}.");
@@ -105,7 +105,7 @@ namespace Comms.Tests.Sent
         [TestMethod]
         public async Task List_EmptyChannelId_NormalizesToAllChannels()
         {
-            var result = await _controller.List(channelId: string.Empty, CancellationToken.None).ConfigureAwait(false);
+            var result = await _controller.List(channelId: string.Empty, take: null, CancellationToken.None).ConfigureAwait(false);
 
             var ok = result as OkObjectResult;
             Assert.IsNotNull(ok, $"An empty channelId must normalize to the all-channels read; got {result.GetType().Name}.");
@@ -119,7 +119,7 @@ namespace Comms.Tests.Sent
         {
             var controller = NewController(TestPrincipals.None());
 
-            var result = await controller.List(channelId: "cha", CancellationToken.None).ConfigureAwait(false);
+            var result = await controller.List(channelId: "cha", take: null, CancellationToken.None).ConfigureAwait(false);
 
             var status = result as StatusCodeResult;
             Assert.IsNotNull(status, $"An unauthenticated caller must be forbidden; got {result.GetType().Name}.");

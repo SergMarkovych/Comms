@@ -39,7 +39,10 @@ namespace Comms.App.Data.Sent
             await context.SaveChangesAsync(ct).ConfigureAwait(false);
         }
 
-        public async Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, CancellationToken ct)
+        public Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, CancellationToken ct) =>
+            ReadAsync(channelId, SentMessageReadDefaults.Limit, ct);
+
+        public async Task<IReadOnlyList<SentMessage>> ReadAsync(string channelId, int limit, CancellationToken ct)
         {
             await using var context = await _contextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
 
@@ -54,7 +57,9 @@ namespace Comms.App.Data.Sent
                 .ConfigureAwait(false);
 
             return rows
-                .OrderBy(r => r.SentAt)
+                .OrderByDescending(r => r.SentAt)
+                .ThenByDescending(r => r.MessageId)
+                .Take(limit)
                 .Select(ToMessage)
                 .ToList();
         }

@@ -26,6 +26,16 @@ namespace Comms.Tests.Sent
                 Text = text,
             };
 
+        private static SentMessage MessageAt(long messageId, string channelId, DateTimeOffset sentAt) =>
+            new()
+            {
+                MessageId = messageId,
+                ChatId = 100,
+                ChannelId = channelId,
+                Text = $"m{messageId}",
+                SentAt = sentAt,
+            };
+
         [TestMethod]
         public async Task RecordThenRead_RoundTripsFields()
         {
@@ -66,6 +76,37 @@ namespace Comms.Tests.Sent
             var rows = await store.ReadAsync(channelId: null, CancellationToken.None).ConfigureAwait(false);
 
             Assert.AreEqual(2, rows.Count, "An unscoped read must return every channel's rows.");
+        }
+
+        [TestMethod]
+        public async Task Read_WithLimit_ReturnsMostRecentUpToLimit()
+        {
+            var store = NewStore();
+            var t = _time.GetUtcNow();
+            await store.RecordAsync(MessageAt(1, "cha", t), CancellationToken.None).ConfigureAwait(false);
+            await store.RecordAsync(MessageAt(2, "cha", t.AddSeconds(1)), CancellationToken.None).ConfigureAwait(false);
+            await store.RecordAsync(MessageAt(3, "cha", t.AddSeconds(2)), CancellationToken.None).ConfigureAwait(false);
+
+            var rows = await store.ReadAsync("cha", limit: 2, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, rows.Count, "The read must be bounded to the requested limit.");
+            Assert.AreEqual(3, rows[0].MessageId, "The most recent row must come first.");
+            Assert.AreEqual(2, rows[1].MessageId, "The second most recent row must come second; the oldest is excluded.");
+        }
+
+        [TestMethod]
+        public async Task Read_SameSentAt_OrdersByMessageIdDescending()
+        {
+            var store = NewStore();
+            var t = _time.GetUtcNow();
+            await store.RecordAsync(MessageAt(1, "cha", t), CancellationToken.None).ConfigureAwait(false);
+            await store.RecordAsync(MessageAt(2, "cha", t), CancellationToken.None).ConfigureAwait(false);
+
+            var rows = await store.ReadAsync("cha", CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, rows.Count, "Both rows should be returned.");
+            Assert.AreEqual(2, rows[0].MessageId, "Most-recent-first: equal timestamps break the tie by MessageId descending.");
+            Assert.AreEqual(1, rows[1].MessageId, "The lower MessageId comes last under the tiebreaker.");
         }
     }
 }
