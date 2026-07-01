@@ -1,5 +1,6 @@
 using Comms.App.Abstractions;
 using Comms.Models;
+using Microsoft.Extensions.Logging;
 using Telegram.Bot;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.ReplyMarkups;
@@ -8,25 +9,63 @@ namespace Comms.App.Channels.Telegram
 {
     public sealed class TelegramNotificationChannel(
         ITelegramBotClient client,
-        TelegramChannelOptions options) : INotificationChannel
+        TelegramChannelOptions options,
+        ISentMessageStore sentStore,
+        ILogger<TelegramNotificationChannel> logger) : INotificationChannel
     {
         private readonly ChatId _chatId = ParseChatId(options.ChatId);
+        private readonly string _channelId = options.ChannelId;
 
-        public Task SendAsync(NotifyMessage msg, CancellationToken ct)
+        public async Task SendAsync(NotifyMessage msg, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(msg);
 
-            return client.SendMessage(
-                _chatId, msg.Text, messageThreadId: msg.MessageThreadId, cancellationToken: ct);
+            var sent = await client.SendMessage(
+                _chatId, msg.Text, messageThreadId: msg.MessageThreadId, cancellationToken: ct).ConfigureAwait(false);
+
+            await RecordSentAsync(sent, msg.Text, ct).ConfigureAwait(false);
         }
 
-        public Task AskAsync(ApprovalRequest request, string correlationToken, CancellationToken ct)
+        public async Task AskAsync(ApprovalRequest request, string correlationToken, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(request);
 
             var keyboard = BuildKeyboard(request.Choices, correlationToken);
+            var text = ComposeAskText(request);
 
-            return client.SendMessage(_chatId, ComposeAskText(request), replyMarkup: keyboard, cancellationToken: ct);
+            var sent = await client.SendMessage(
+                _chatId, text, replyMarkup: keyboard, cancellationToken: ct).ConfigureAwait(false);
+
+            await RecordSentAsync(sent, text, ct).ConfigureAwait(false);
+        }
+
+        private async Task RecordSentAsync(Message sent, string text, CancellationToken ct)
+        {
+            var chatId = sent.Chat?.Id ?? _chatId.Identifier ?? 0L;
+
+            logger.LogInformation(
+                "Sent to chat {ChatId}: message_id={MessageId}", chatId, sent.MessageId);
+
+            try
+            {
+                await sentStore.RecordAsync(
+                    new SentMessage
+                    {
+                        MessageId = sent.MessageId,
+                        ChatId = chatId,
+                        ChannelId = _channelId,
+                        Text = text,
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to record sent message for chat {ChatId} (message_id={MessageId}); delivery succeeded.",
+                    chatId,
+                    sent.MessageId);
+            }
         }
 
         internal static string ComposeAskText(ApprovalRequest request)

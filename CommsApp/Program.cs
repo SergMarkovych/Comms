@@ -1,6 +1,7 @@
 using Comms.App.Data;
 using Comms.App.Data.Inbox;
 using Comms.App.Data.Requests;
+using Comms.App.Data.Sent;
 using Comms.Types.Configurations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -63,6 +64,20 @@ namespace CommsApp
                         inboxContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
                         SqliteSchemaReconciler.EnsureModelColumns(
                             inboxContext, typeof(InboxRow), schemaLogger);
+                    }
+                }
+
+                var sentFactory = services.GetService<IDbContextFactory<SentMessageContext>>();
+                if (sentFactory is not null)
+                {
+                    using var sentContext = sentFactory.CreateDbContext();
+                    sentContext.Database.EnsureCreated();
+
+                    if (sentContext.Database.IsSqlite())
+                    {
+                        sentContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+                        SqliteSchemaReconciler.EnsureModelColumns(
+                            sentContext, typeof(SentMessageRow), schemaLogger);
                     }
                 }
 

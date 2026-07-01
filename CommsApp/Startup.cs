@@ -64,6 +64,8 @@ namespace CommsApp
 
             services.AddInboxStore(Configuration);
 
+            services.AddSentMessageStore(Configuration);
+
             services.AddApprovalEngine();
 
             services.AddTelegramChannels(Configuration);
