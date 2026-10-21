@@ -263,7 +263,7 @@ namespace Comms.Tests.Inbox
             {
                 RunId = "run-1",
                 Kind = InboundKind.Answer,
-                Text = "use option two",
+                Text = "01K2ABCD use option two",
                 RunShortId = "01K2ABCD",
             };
             var withoutShortId = Message("run-2", InboundKind.Answer, "plain answer");

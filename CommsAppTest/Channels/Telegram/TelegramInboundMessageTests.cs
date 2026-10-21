@@ -174,7 +174,7 @@ namespace Comms.Tests.Channels.Telegram
 
         // AB#840: in a chat without forum topics the owner addresses a paused run by its short id.
         [TestMethod]
-        public async Task AnswerWithShortIdOutsideTopic_CarriesRunShortId_AndAnswerText()
+        public async Task AnswerWithShortIdOutsideTopic_CarriesRunShortIdHint_AndVerbatimText()
         {
             var inbox = NewInbox();
             var processor = NewProcessor(inbox);
@@ -188,10 +188,29 @@ namespace Comms.Tests.Channels.Telegram
             Assert.AreEqual(InboundKind.Answer, enqueued[0].Kind, "An /answer verb must map to InboundKind.Answer.");
             Assert.AreEqual("01K2ABCD", enqueued[0].RunShortId,
                 "The leading short id must be carried, upper-cased, for the consumer to resolve within the channel.");
-            Assert.AreEqual("use option two", enqueued[0].Text,
-                "The answer text must exclude the short id.");
+            Assert.AreEqual("01k2abcd use option two", enqueued[0].Text,
+                "Text must stay exactly as typed; only the consumer strips the prefix, once it matches a run.");
             Assert.AreEqual("test-channel", enqueued[0].ChannelId,
                 "The channel scopes the short-id lookup, so it must still be stamped.");
+        }
+
+        // A numeric answer is indistinguishable from a short id by shape. Because RunShortId is only a
+        // hint, the owner's answer must still arrive whole.
+        [TestMethod]
+        public async Task ShortIdShapedAnswerOutsideTopic_KeepsTextVerbatim()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer 123456 is the PIN", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.AreEqual("123456", enqueued[0].RunShortId, "An id-shaped leading token is reported as a hint.");
+            Assert.AreEqual("123456 is the PIN", enqueued[0].Text,
+                "The hint must never cost the owner part of the answer.");
         }
 
         [TestMethod]

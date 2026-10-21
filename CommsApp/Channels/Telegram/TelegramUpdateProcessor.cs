@@ -94,15 +94,16 @@ namespace Comms.App.Channels.Telegram
                 ? threadId.ToString(CultureInfo.InvariantCulture)
                 : TelegramMessageParser.NewRunId();
 
-            // AB#840: outside a topic, "/answer <shortId> <text>" names its run explicitly. Inside a
-            // topic the thread already pins the run, so the in-topic answer passes through unchanged.
+            // AB#840: outside a topic, "/answer <shortId> <text>" may name its run. RunShortId is only a
+            // hint; Text stays exactly as typed so a false positive ("/answer 123456 is the PIN") or a
+            // consumer that ignores the hint never sees a mangled answer. Inside a topic the thread
+            // already pins the run, so no hint is set.
             string runShortId = null;
             if (kind == InboundKind.Answer
                 && message.MessageThreadId is null
-                && TelegramMessageParser.TryExtractRunShortId(text, out var shortId, out var answerText))
+                && TelegramMessageParser.TryExtractRunShortId(text, out var shortId))
             {
                 runShortId = shortId;
-                text = answerText;
             }
 
             await inbox.EnqueueAsync(

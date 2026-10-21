@@ -76,7 +76,7 @@ namespace Comms.Tests.Helper
                     {
                         RunId = "minted-correlation",
                         Kind = InboundKind.Answer,
-                        Text = "use option two",
+                        Text = "01K2ABCD use option two",
                         RunShortId = "01K2ABCD",
                         ChannelId = "project-a",
                     },
@@ -92,7 +92,7 @@ namespace Comms.Tests.Helper
             Assert.AreEqual(1, result.Messages.Count, "The single delivered answer should survive.");
             Assert.AreEqual("01K2ABCD", result.Messages[0].RunShortId,
                 $"RunShortId should round-trip; got '{result.Messages[0].RunShortId}'.");
-            Assert.AreEqual("use option two", result.Messages[0].Text, "The answer text should round-trip.");
+            Assert.AreEqual("01K2ABCD use option two", result.Messages[0].Text, "The verbatim answer text should round-trip.");
         }
 
         [TestMethod]

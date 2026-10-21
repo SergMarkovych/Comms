@@ -75,14 +75,14 @@ namespace Comms.App.Channels.Telegram
 
         // AB#840: an /answer outside a forum topic may name its run as "/answer <shortId> <text>", where
         // shortId is a case-insensitive prefix of the run's ULID. Comms keeps no run registry, so it only
-        // splits the token off and the consumer resolves it within the channel. The token must look like
-        // a ULID prefix (6-26 Crockford base32 chars, first char 0-7 because a ULID's 48-bit timestamp
-        // caps it at '7') AND be followed by answer text; anything else stays a plain answer, so common
-        // answers ("yes", "accept the change") are never misread as an id.
-        public static bool TryExtractRunShortId(string answerPayload, out string runShortId, out string answerText)
+        // REPORTS the token as a hint and never edits the answer text: the consumer resolves the prefix
+        // within the channel and strips it only once it matches a run. The token must look like a ULID
+        // prefix (6-26 Crockford base32 chars, first char 0-7 because a ULID's 48-bit timestamp caps it
+        // at '7') AND be followed by more text; anything else yields no hint, so common answers ("yes",
+        // "accept the change") are never flagged as an id.
+        public static bool TryExtractRunShortId(string answerPayload, out string runShortId)
         {
             runShortId = null;
-            answerText = null;
 
             if (string.IsNullOrWhiteSpace(answerPayload))
             {
@@ -96,7 +96,6 @@ namespace Comms.App.Channels.Telegram
             }
 
             runShortId = split[0].ToUpperInvariant();
-            answerText = split[1].Trim();
             return true;
         }
 
