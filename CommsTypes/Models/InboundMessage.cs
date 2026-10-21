@@ -21,5 +21,13 @@ namespace Comms.Models
         // The receiver always stamps a concrete channel, so nulls are only legacy/pre-upgrade rows —
         // drain them via an all-channels poll before migrating a consumer to a concrete channelId.
         public string ChannelId { get; init; }
+
+        // An answer sent outside a forum topic may name its run explicitly: "/answer <shortId> <text>".
+        // This is a HINT: the leading token when it looks like a run id prefix, upper-cased (6–26
+        // Crockford base32 chars). Text is never edited and still starts with that token. Comms keeps
+        // no run registry, so it does NOT validate that a run exists: the consumer resolves the prefix
+        // among runs bound to ChannelId, strips it from Text only on a match, and replies when it is
+        // ambiguous or unknown. Null for every other message, including all in-topic messages.
+        public string RunShortId { get; init; }
     }
 }

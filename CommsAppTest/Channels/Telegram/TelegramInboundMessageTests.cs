@@ -172,6 +172,99 @@ namespace Comms.Tests.Channels.Telegram
             Assert.AreEqual(0, enqueued.Count, "A message with no recognized verb must be ignored, never enqueued.");
         }
 
+        // AB#840: in a chat without forum topics the owner addresses a paused run by its short id.
+        [TestMethod]
+        public async Task AnswerWithShortIdOutsideTopic_CarriesRunShortIdHint_AndVerbatimText()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer 01k2abcd use option two", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.AreEqual(InboundKind.Answer, enqueued[0].Kind, "An /answer verb must map to InboundKind.Answer.");
+            Assert.AreEqual("01K2ABCD", enqueued[0].RunShortId,
+                "The leading short id must be carried, upper-cased, for the consumer to resolve within the channel.");
+            Assert.AreEqual("01k2abcd use option two", enqueued[0].Text,
+                "Text must stay exactly as typed; only the consumer strips the prefix, once it matches a run.");
+            Assert.AreEqual("test-channel", enqueued[0].ChannelId,
+                "The channel scopes the short-id lookup, so it must still be stamped.");
+        }
+
+        // A numeric answer is indistinguishable from a short id by shape. Because RunShortId is only a
+        // hint, the owner's answer must still arrive whole.
+        [TestMethod]
+        public async Task ShortIdShapedAnswerOutsideTopic_KeepsTextVerbatim()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer 123456 is the PIN", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.AreEqual("123456", enqueued[0].RunShortId, "An id-shaped leading token is reported as a hint.");
+            Assert.AreEqual("123456 is the PIN", enqueued[0].Text,
+                "The hint must never cost the owner part of the answer.");
+        }
+
+        [TestMethod]
+        public async Task PlainAnswerOutsideTopic_HasNoRunShortId()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer accept the change", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.IsNull(enqueued[0].RunShortId, "A word that is not a ULID prefix must not be read as a short id.");
+            Assert.AreEqual("accept the change", enqueued[0].Text, "A plain answer's text must be unchanged.");
+        }
+
+        // The in-topic /answer is unchanged: the topic already pins the run, so a short-id-shaped
+        // leading token stays part of the answer text.
+        [TestMethod]
+        public async Task ShortIdShapedAnswerInsideTopic_IsUnchanged()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/answer 01K2ABCD yes", threadId: 12345);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /answer must enqueue exactly one message.");
+            Assert.IsNull(enqueued[0].RunShortId, "An in-topic answer must not carry a short id.");
+            Assert.AreEqual("01K2ABCD yes", enqueued[0].Text, "An in-topic answer's text must be passed through whole.");
+            Assert.AreEqual("12345", enqueued[0].RunId, "An in-topic answer must still address the run by thread id.");
+        }
+
+        // Only /answer takes a short id; a /goal whose text starts with an id-shaped token is untouched.
+        [TestMethod]
+        public async Task GoalStartingWithShortIdShapedToken_HasNoRunShortId()
+        {
+            var inbox = NewInbox();
+            var processor = NewProcessor(inbox);
+            var update = MessageUpdate(chatId: 424242, text: "/goal 2026Q4 release notes", threadId: null);
+
+            await processor.ProcessUpdateAsync(update, new FakeTelegramBotClient(), OwnerChatId, "test-channel", CancellationToken.None)
+                .ConfigureAwait(false);
+            var enqueued = await DrainAsync(inbox).ConfigureAwait(false);
+
+            Assert.AreEqual(1, enqueued.Count, "An owner /goal must enqueue exactly one message.");
+            Assert.IsNull(enqueued[0].RunShortId, "Only /answer may carry a short id.");
+            Assert.AreEqual("2026Q4 release notes", enqueued[0].Text, "A goal's text must be unchanged.");
+        }
+
         private static InMemoryInboxStore NewInbox() => new(TimeProvider.System);
 
         private static TelegramUpdateProcessor NewProcessor(IInboxStore inbox) =>

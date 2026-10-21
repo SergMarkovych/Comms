@@ -94,6 +94,18 @@ namespace Comms.App.Channels.Telegram
                 ? threadId.ToString(CultureInfo.InvariantCulture)
                 : TelegramMessageParser.NewRunId();
 
+            // AB#840: outside a topic, "/answer <shortId> <text>" may name its run. RunShortId is only a
+            // hint; Text stays exactly as typed so a false positive ("/answer 123456 is the PIN") or a
+            // consumer that ignores the hint never sees a mangled answer. Inside a topic the thread
+            // already pins the run, so no hint is set.
+            string runShortId = null;
+            if (kind == InboundKind.Answer
+                && message.MessageThreadId is null
+                && TelegramMessageParser.TryExtractRunShortId(text, out var shortId))
+            {
+                runShortId = shortId;
+            }
+
             await inbox.EnqueueAsync(
                 new InboundMessage
                 {
@@ -102,11 +114,12 @@ namespace Comms.App.Channels.Telegram
                     Text = text,
                     MessageThreadId = message.MessageThreadId,
                     ChannelId = channelId,
+                    RunShortId = runShortId,
                 },
                 ct).ConfigureAwait(false);
 
             logger.LogInformation(
-                "Enqueued owner inbound {Kind} for run {RunId}.", kind, runId);
+                "Enqueued owner inbound {Kind} for run {RunId} (short id {RunShortId}).", kind, runId, runShortId);
         }
 
         // Exact numeric compare against the configured owner chat id. Parsing both sides to long

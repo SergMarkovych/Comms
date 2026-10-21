@@ -63,6 +63,38 @@ namespace Comms.Tests.Helper
                 $"camelCase string 'goal' should deserialize to InboundKind.Goal; got {result.Messages[0].Kind}.");
         }
 
+        // AB#840: the consumer resolves an out-of-topic /answer by RunShortId, so the field must survive
+        // the wire into the helper's InboundMessage.
+        [TestMethod]
+        public async Task PollInboxAsync_AnswerWithRunShortId_RoundTripsShortId()
+        {
+            var envelope = new InboxPollResult
+            {
+                Messages =
+                [
+                    new InboundMessage
+                    {
+                        RunId = "minted-correlation",
+                        Kind = InboundKind.Answer,
+                        Text = "01K2ABCD use option two",
+                        RunShortId = "01K2ABCD",
+                        ChannelId = "project-a",
+                    },
+                ],
+                NextCursor = "8",
+            };
+            var handler = new StubHttpMessageHandler((_, _, _) =>
+                Task.FromResult(Ok(envelope)));
+            var client = CreateClient(handler);
+
+            var result = await client.PollInboxAsync(after: "7", CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(1, result.Messages.Count, "The single delivered answer should survive.");
+            Assert.AreEqual("01K2ABCD", result.Messages[0].RunShortId,
+                $"RunShortId should round-trip; got '{result.Messages[0].RunShortId}'.");
+            Assert.AreEqual("01K2ABCD use option two", result.Messages[0].Text, "The verbatim answer text should round-trip.");
+        }
+
         [TestMethod]
         public async Task PollInboxAsync_204NoContent_ReturnsEmptyResultWithCursorUnchanged()
         {
