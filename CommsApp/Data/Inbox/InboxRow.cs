@@ -28,5 +28,8 @@ namespace Comms.App.Data.Inbox
         // NOT NULL columns on a populated table). A null value is matched ONLY by an all-channels poll,
         // never by a concrete-channel poll (see InboundMessage.ChannelId).
         public string ChannelId { get; set; }
+
+        // Nullable for the same SqliteSchemaReconciler reason as ChannelId (see InboundMessage.RunShortId).
+        public string RunShortId { get; set; }
     }
 }

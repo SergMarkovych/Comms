@@ -245,6 +245,25 @@ namespace Comms.Tests.Data
                 "The reconciler should have added the missing nullable model column.");
         }
 
+        // AB#840: an inbox DB created before RunShortId existed gains the column on startup, so a
+        // short-id /answer can be persisted without a manual migration.
+        [TestMethod]
+        public void AddsRunShortIdColumn_OnPreExistingInbox()
+        {
+            Seed(OldSchemaInboxMessages, InboxSequenceSchema);
+
+            using (var context = NewInboxContext())
+            {
+                SqliteSchemaReconciler.EnsureModelColumns(
+                    context, typeof(InboxRow), NullLogger.Instance);
+            }
+
+            using var conn = new SqliteConnection(_connectionString);
+            conn.Open();
+            CollectionAssert.Contains(Columns(conn, "InboxMessages"), "RunShortId",
+                "The reconciler should have added the nullable RunShortId column.");
+        }
+
         [TestMethod]
         public void AddsArbitraryMissingNullableColumn_OnPendingRequests()
         {

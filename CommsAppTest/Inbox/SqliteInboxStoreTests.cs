@@ -256,6 +256,31 @@ namespace Comms.Tests.Inbox
         }
 
         [TestMethod]
+        public async Task EnqueueThenPoll_RoundTripsRunShortId()
+        {
+            var store = NewStore();
+            var withShortId = new InboundMessage
+            {
+                RunId = "run-1",
+                Kind = InboundKind.Answer,
+                Text = "use option two",
+                RunShortId = "01K2ABCD",
+            };
+            var withoutShortId = Message("run-2", InboundKind.Answer, "plain answer");
+
+            await store.EnqueueAsync(withShortId, CancellationToken.None).ConfigureAwait(false);
+            await store.EnqueueAsync(withoutShortId, CancellationToken.None).ConfigureAwait(false);
+
+            var result = await store.PollAsync(null, NoWait, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.AreEqual(2, result.Messages.Count, "Both enqueued messages should be returned.");
+            Assert.AreEqual("01K2ABCD", result.Messages[0].RunShortId,
+                "An explicit RunShortId must persist and round-trip through the SQLite store.");
+            Assert.IsNull(result.Messages[1].RunShortId,
+                "A message persisted without a short id must poll back as null.");
+        }
+
+        [TestMethod]
         public async Task EnqueueThenPoll_RoundTripsChannelId()
         {
             var store = NewStore();

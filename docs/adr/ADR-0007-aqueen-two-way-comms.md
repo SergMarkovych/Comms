@@ -38,7 +38,12 @@ else.** Adopt Anthropic Remote Control for the Claude-Code half; do not build a 
 3. **Per-run addressing** — one Telegram **forum topic** (`message_thread_id`) per AQueen run = its
    conversation; a reply in a topic routes to that `runId`.
 4. **Three message kinds only:** `/goal <text>` (start/launch a run), `/answer <slot|text>` (answer the
-   open question), `/control <stop|pause|resume|status>`.
+   open question), `/control <stop|pause|resume|status>`. *(AB#840 amendment:)* outside a forum topic,
+   `/answer <shortId> <text>` names the run by a case-insensitive prefix of its ULID (6-26 Crockford
+   base32 chars, first char 0-7). Comms only splits the token off into `InboundMessage.RunShortId`
+   (upper-cased; `Text` keeps the answer). It keeps no run registry, so the consumer resolves the prefix
+   among the runs bound to the message's channel and replies when it is ambiguous or unknown. An
+   in-topic `/answer` is unchanged.
 5. **AQueen consumer:** long-poll `/inbox` → `/goal` starts an observe-decide-act run; an open decision
    emits an `AskInput` and **PAUSES** until answered; the answer resumes; `/control` controls the run —
    **all inside the `ExecutionContract`.**
