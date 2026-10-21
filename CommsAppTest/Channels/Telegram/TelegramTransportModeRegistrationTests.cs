@@ -3,6 +3,7 @@ using Comms.App.Channels.Telegram;
 using Comms.App.DependencyInjection;
 using Comms.App.Engine;
 using Comms.Models;
+using Comms.Tests.TestSupport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -145,7 +146,7 @@ namespace Comms.Tests.Channels.Telegram
             // The shared update processor now also enqueues owner messages, so the inbox store must
             // be resolvable when the hosted-service factories construct it.
             services.AddSingleton(TimeProvider.System);
-            services.AddInboxStore(configuration);
+            services.AddInboxStore(configuration, TestHostEnvironment.Development);
 
             services.AddTelegramChannels(configuration);
             return services;

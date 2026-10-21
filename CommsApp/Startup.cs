@@ -10,6 +10,8 @@ namespace CommsApp
     {
         public Startup(IWebHostEnvironment env)
         {
+            Environment = env;
+
             var builder = new ConfigurationBuilder()
                 .SetBasePath(env.ContentRootPath)
                 .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
@@ -20,6 +22,8 @@ namespace CommsApp
         }
 
         public IConfigurationRoot Configuration { get; }
+
+        public IWebHostEnvironment Environment { get; }
 
         public void ConfigureServices(IServiceCollection services)
         {
@@ -62,7 +66,7 @@ namespace CommsApp
 
             services.AddPendingRequestStore(Configuration);
 
-            services.AddInboxStore(Configuration);
+            services.AddInboxStore(Configuration, Environment);
 
             services.AddSentMessageStore(Configuration);
 

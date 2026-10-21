@@ -1,6 +1,7 @@
 using Comms.App.Data.Inbox;
 using Comms.App.Data.Requests;
 using Comms.App.DependencyInjection;
+using Comms.Tests.TestSupport;
 using Comms.Types.Configurations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -67,7 +68,7 @@ namespace Comms.Tests.Store
             services.AddSingleton<TimeProvider>(TimeProvider.System);
             services.Configure<CommsSettings>(configuration.GetSection(CommsSettings.SectionName));
             services.AddPendingRequestStore(configuration);
-            services.AddInboxStore(configuration);
+            services.AddInboxStore(configuration, TestHostEnvironment.Development);
 
             return services.BuildServiceProvider(new ServiceProviderOptions
             {
