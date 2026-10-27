@@ -168,3 +168,6 @@ Snippet shape in the **consuming** app's config (e.g. AQueenApp — do not edit 
 - **Port already in use.** Pass a free port: `./run-local.ps1 -Port 8080`.
 - **DB files appear in an unexpected folder.** They are created relative to the run CWD; launch via
   `run-local.ps1` (which `cd`s to the repo root) for consistent placement under `CommsApp/`.
+- **Want it always running?** `scripts/install-autostart.ps1` registers a logon + every-15-min keepalive
+  task that relaunches Comms through this same `run-local.ps1` and alerts on Telegram if it stays down.
+  See `DevOps/RUNBOOK.md` section 13.

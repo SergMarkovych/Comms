@@ -269,3 +269,110 @@ Roll back by pointing traffic at the last-good revision (`az containerapp ingres
 ## 12. Skills / workflow trace
 
 Produced via `/claim-task` (AB#327 local claim) → `Explore` agent (repo deploy-artifact map) → `/create-runbook`. Sourced from `DevOps/DEPLOY.md`, `DevOps/Bicep/main.bicep`, `docs/adr/0005-app-service-to-container-apps.md`, and the app code (`Program.cs`, `Controllers/TelegramWebhookController.cs`, `Channels/Telegram/TelegramWebhookRegistrar.cs`). Improvements → `D:/Git/.claude/evolution/`.
+
+## 13. Always-on (autostart + keepalive) — AB#858
+
+The Azure path above is deferred; today Comms runs on the owner's Windows box (MYSERVER) through
+`run-local.ps1`. This section keeps that local instance up without anyone starting it by hand. It is
+**not** a Windows service: Comms still runs as a normal app, through the same `run-local.ps1` launch
+path, with the same `CommsApp/appsettings.Development.json`, secrets and working dir.
+
+**What runs.** `scripts/install-autostart.ps1` registers ONE per-user Scheduled Task, `\CommsKeepalive`.
+It runs `scripts/comms-keepalive.ps1` at logon and then every `-IntervalMinutes` (default **15**), as the
+owner, non-elevated, only while the owner is logged on. No password is stored and no admin is needed.
+
+Each keepalive run:
+
+1. `GET http://localhost:5113/health` (5 s timeout). Healthy: nothing else happens.
+2. Not healthy, but Comms is already starting or holding the port (a process listening on 5113, a
+   `CommsApp` process, or the launcher from an earlier keepalive run that is still alive, matched by PID
+   **and** start time): it never starts a second instance. If Comms stays unhealthy past the grace
+   period (180 s), it alerts.
+3. Nothing running: it launches `run-local.ps1 -Port 5113` hidden, through WMI, so the launch is not a
+   child of the task and ending the task can't take Comms down with it. Output is appended to
+   `comms.log`. It then waits up to 180 s for `/health`. Still down: it alerts.
+
+A run lock (`keepalive.lock`, opened exclusively) stops two overlapping runs from both launching.
+
+**Alerts.** Comms can't announce its own outage, so the keepalive calls the Telegram Bot API
+(`sendMessage`) directly, with the `BotToken` + `ChatId` of `Comms:DefaultChannel` read from the same
+`CommsApp/appsettings.Development.json`. There is at most one down alert per app per 30 min, and one
+recovery message once it is healthy again (sent only after a down alert actually went out). The token is
+never logged; send errors are redacted. If the token/chat id is missing, the keepalive still relaunches
+Comms but logs "alert not sent".
+
+**AQueen (optional).** With `-IncludeAQueen` the keepalive also watches AQueen on `:5000` and relaunches it
+through `AQueenApp/scripts/run-local.ps1`. It does this only once Comms is healthy, so AQueen's launcher
+reuses this Comms (it already skips starting Comms when `:5113/health` is healthy) instead of starting
+and owning its own. AQueen's launcher needs `-DefaultWorkingDir`: pass `-AQueenDefaultWorkingDir` or set
+the `InboxConsumer__DefaultWorkingDir` User env var. The AQueen grace period is 300 s, because its
+launcher builds first.
+
+### Install / update / uninstall (owner, from the main clone, normal non-admin pwsh)
+
+```powershell
+# Preview: preflight + power check + the exact task it would register. Changes nothing.
+pwsh -NoProfile -File D:/Git/Comms/scripts/install-autostart.ps1 -WhatIf
+
+# Install (re-run any time to update in place; idempotent)
+pwsh -NoProfile -File D:/Git/Comms/scripts/install-autostart.ps1
+
+# Also keep AQueen up
+pwsh -NoProfile -File D:/Git/Comms/scripts/install-autostart.ps1 -IncludeAQueen -AQueenDefaultWorkingDir D:/Git/<repo>
+
+# Different interval
+pwsh -NoProfile -File D:/Git/Comms/scripts/install-autostart.ps1 -IntervalMinutes 5
+
+# Remove the task (does NOT stop a running Comms/AQueen)
+pwsh -NoProfile -File D:/Git/Comms/scripts/install-autostart.ps1 -Uninstall
+```
+
+The first run fires about a minute after install, and again at every logon. If `Register-ScheduledTask`
+returns "Access is denied" on this machine, run the same command once from an elevated pwsh. The task
+still runs as you, non-elevated.
+
+### Status, logs, pause
+
+| Want | Command |
+|------|---------|
+| Is Comms up? | `Invoke-WebRequest http://localhost:5113/health -SkipHttpErrorCheck` |
+| Task status / last result | `Get-ScheduledTask CommsKeepalive \| Get-ScheduledTaskInfo` |
+| Run a check now | `Start-ScheduledTask CommsKeepalive` (or `pwsh -File scripts/comms-keepalive.ps1 -Verbose`) |
+| Keepalive decisions | `%LOCALAPPDATA%\Comms\keepalive\keepalive.log` (rolled at 1 MB) |
+| Output of a keepalive-launched Comms / AQueen | `%LOCALAPPDATA%\Comms\keepalive\comms.log` / `aqueen.log` (rolled at 20 MB on the next launch) |
+| Down-since / launcher / last-alert state | `%LOCALAPPDATA%\Comms\keepalive\state.json` (safe to delete) |
+| Pause it (e.g. to debug Comms) | `Disable-ScheduledTask CommsKeepalive`; later `Enable-ScheduledTask CommsKeepalive` |
+| Stop a keepalive-launched Comms | it runs hidden: stop the `CommsApp` process (Task Manager / `Stop-Process -Name CommsApp`) |
+
+Running `./run-local.ps1` by hand still works. While your instance is up, the keepalive sees it healthy and
+does nothing. When you stop it, the next keepalive run (within `-IntervalMinutes`) relaunches Comms
+hidden. Disable the task first if you want Comms to stay down.
+
+**Config changes** (`appsettings.Development.json`) take effect when Comms restarts: stop the `CommsApp`
+process and the next keepalive run starts it with the new config. **Code changes** too: `run-local.ps1` is
+`dotnet run`, so a relaunch builds whatever is checked out in the main clone. A broken working tree means a
+failed relaunch and an outage alert.
+
+### Power / sleep
+
+The keepalive can't help while the box is asleep. `install-autostart.ps1` **checks** the AC sleep and
+hibernate timeouts (`powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE|HIBERNATEIDLE`) and warns if
+either is non-zero. It **never changes** power settings. To keep the box awake on AC, run:
+
+```powershell
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+```
+
+### Limits (by design)
+
+- It runs only while the owner is logged on, because the logon type is Interactive and no password is
+  stored. After a reboot, Comms comes back at the owner's next logon, not at boot. Boot-time start would
+  need a stored-password task or a service. The service option was dropped by the owner.
+- Each task run starts `pwsh -WindowStyle Hidden`, so a console window can flash briefly every interval.
+  The relaunched Comms/AQueen windows themselves are created hidden.
+- Detection granularity is `-IntervalMinutes`. With the default 15, an outage can last up to about
+  15 min plus the 180 s grace before the relaunch or alert.
+
+Tests: `pwsh -NoProfile -File scripts/tests/keepalive.tests.ps1` (self-checking, no Pester. HTTP, process,
+launch, clock and Telegram are faked).
