@@ -17,6 +17,11 @@
     It also CHECKS (never changes) the power plan: if the box sleeps or hibernates on AC power,
     Comms goes down with it, so it prints a warning and the exact powercfg command to fix it.
 
+    It pins the SHA256 of each launcher it will use (Comms run-local.ps1, plus AQueen's with
+    -IncludeAQueen) in %LOCALAPPDATA%\Comms\keepalive\launchers.json. The keepalive refuses to relaunch
+    a launcher whose content no longer matches, and alerts instead. Re-run this script to accept an
+    intended launcher change.
+
     Re-running updates the task in place. -Uninstall removes the task; it does not stop a running
     Comms or AQueen. Supports -WhatIf.
 
@@ -250,6 +255,26 @@ Write-Host "  Watches   : Comms http://localhost:5113/health$(if ($IncludeAQueen
 Write-Host "  State/logs: $(Join-Path $env:LOCALAPPDATA 'Comms\keepalive')"
 if (-not $powerOk) {
     Write-Host '  Power     : WARNING (see above). Not changed by this script.' -ForegroundColor Yellow
+}
+
+# --- Launcher pins: the keepalive refuses to relaunch any launcher whose SHA256 differs from these ---
+$pinPath = Join-Path $env:LOCALAPPDATA 'Comms\keepalive\launchers.json'
+$launchers = @{ Comms = $commsLauncher }
+if ($IncludeAQueen) {
+    $launchers.AQueen = $aqueenLauncher
+}
+foreach ($name in $launchers.Keys | Sort-Object) {
+    $hash = if (Test-Path -LiteralPath $launchers[$name] -PathType Leaf) { (Get-FileHash -LiteralPath $launchers[$name] -Algorithm SHA256).Hash } else { '<missing>' }
+    Write-Host "  Pin       : $name $($launchers[$name]) SHA256 $hash"
+}
+Write-Host "  Pin file  : $pinPath (re-running this script accepts the launchers' current content)"
+
+if ($PSCmdlet.ShouldProcess($pinPath, "Pin SHA256 of $($launchers.Count) launcher(s)")) {
+    $null = & {
+        . $keepaliveScript
+        Write-LauncherPins -Path $pinPath -Launchers $launchers
+    }
+    Write-Host '  Pinned.' -ForegroundColor Green
 }
 
 if ($PSCmdlet.ShouldProcess("Scheduled Task '\$TaskName' for $userId (every $IntervalMinutes min + at logon)", $verb)) {

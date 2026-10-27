@@ -18,6 +18,12 @@
          Still down -> alert the owner directly through the Telegram Bot API (Comms can't announce
          its own outage).
 
+    Launcher pinning: the launchers are scripts in repos an agent may edit, and they run as the owner.
+    install-autostart.ps1 records each launcher's SHA256 in <StateDir>\launchers.json. Before every
+    relaunch the keepalive recomputes it; on any mismatch (or no pin) it does NOT launch, logs it and
+    sends a rate-limited alert. Re-running install-autostart.ps1 accepts the current version. Git state
+    is deliberately not consulted (a repo's git config can be agent-controlled).
+
     With -IncludeAQueen the same steps run for AQueen (:5000) through AQueenApp/scripts/run-local.ps1,
     but only once Comms is healthy, so the AQueen launcher reuses this Comms instead of starting its own.
 
@@ -309,6 +315,28 @@ function Invoke-KeepaliveTarget {
         return 'Starting'
     }
 
+    # The launcher is a script in a repo an agent may be able to edit, and it runs as the owner.
+    # Only run the exact bytes the owner accepted at install time (SHA256 pin, never git state).
+    if ($Target.ContainsKey('LauncherPath')) {
+        $actualHash = $null
+        try {
+            $actualHash = & $Deps.GetFileHash $Target.LauncherPath
+        }
+        catch {
+            $actualHash = $null
+        }
+        $pinned = [string]$Target.PinnedSha256
+        if ([string]::IsNullOrWhiteSpace($pinned) -or [string]::IsNullOrWhiteSpace([string]$actualHash) -or
+            -not [string]::Equals($pinned, [string]$actualHash, [StringComparison]::OrdinalIgnoreCase)) {
+            $reason = if ([string]::IsNullOrWhiteSpace($pinned)) { 'no pinned hash recorded' } else { 'SHA256 differs from the pinned hash' }
+            & $Deps.Log "$name is down but its launcher changed since install: $($Target.LauncherPath) ($reason); not launching."
+            $null = Send-RateLimitedAlert -State $State -Now $now -Cooldown $AlertCooldown -Deps $Deps -Text (
+                "[$env:COMPUTERNAME] $name is DOWN and was NOT relaunched: launcher changed since install: " +
+                "$($Target.LauncherPath); re-run install-autostart.ps1 to accept")
+            return 'LauncherChanged'
+        }
+    }
+
     & $Deps.Log "$name is down and nothing is running; launching it."
     try {
         $launch = & $Deps.Launch $Target
@@ -447,6 +475,74 @@ function Move-LogIfLarge {
     }
 }
 
+# ---------------------------------------------------------------------------------------------
+# Launcher pins (written by install-autostart.ps1, checked before every relaunch)
+# ---------------------------------------------------------------------------------------------
+
+function Get-LauncherHash {
+    param([Parameter(Mandatory)][string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+function Get-NormalizedPath {
+    param([string]$Path)
+    return [System.IO.Path]::GetFullPath($Path)
+}
+
+# Launchers: name -> path. Records each file's current SHA256; re-running accepts the current bytes.
+function Write-LauncherPins {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][hashtable]$Launchers
+    )
+
+    $pins = @{}
+    foreach ($name in $Launchers.Keys) {
+        $launcher = Get-NormalizedPath $Launchers[$name]
+        $pins[$name] = @{ Path = $launcher; Sha256 = Get-LauncherHash -Path $launcher }
+    }
+
+    $directory = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($directory)) {
+        $null = New-Item -ItemType Directory -Path $directory -Force
+    }
+    $tmp = "$Path.tmp"
+    $pins | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $tmp -Encoding utf8
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    return $pins
+}
+
+# Returns name -> @{ Path; Sha256 }; empty when the file is missing or unreadable (every launch refused).
+function Read-LauncherPins {
+    param([Parameter(Mandatory)][string]$Path)
+    $pins = @{}
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        try {
+            $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+            foreach ($name in $raw.Keys) {
+                $pins[$name] = @{ Path = [string]$raw[$name]['Path']; Sha256 = [string]$raw[$name]['Sha256'] }
+            }
+        }
+        catch {
+            $pins = @{}
+        }
+    }
+    return $pins
+}
+
+# The pinned hash for $LauncherPath, or $null when the pin is missing or recorded for another path.
+function Get-PinnedHash {
+    param([hashtable]$Pins, [string]$Name, [string]$LauncherPath)
+    if (-not $Pins.ContainsKey($Name)) {
+        return $null
+    }
+    $pin = $Pins[$Name]
+    if (-not [string]::Equals((Get-NormalizedPath $pin.Path), (Get-NormalizedPath $LauncherPath), [StringComparison]::OrdinalIgnoreCase)) {
+        return $null
+    }
+    return $pin.Sha256
+}
+
 # Exclusive run lock: returns the open stream, or $null when another keepalive run holds it.
 function Enter-KeepaliveLock {
     param([Parameter(Mandatory)][string]$Path)
@@ -470,6 +566,7 @@ if ($MyInvocation.InvocationName -eq '.') {
 $null = New-Item -ItemType Directory -Path $StateDir -Force
 $logPath = Join-Path $StateDir 'keepalive.log'
 $statePath = Join-Path $StateDir 'state.json'
+$pinPath = Join-Path $StateDir 'launchers.json'
 Move-LogIfLarge -Path $logPath -MaxBytes 1MB
 
 $log = {
@@ -515,12 +612,14 @@ try {
         GetAppProcessIds  = { param($name) @(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object Id) }
         TestLauncherAlive = { param($launcherPid, $startUtc) Test-ProcessIdentity -ProcessId $launcherPid -StartUtc $startUtc }
         Launch            = { param($target) & $target.Launch }
+        GetFileHash       = { param($path) Get-LauncherHash -Path $path }
         GetNow            = { [DateTimeOffset]::UtcNow }
         Sleep             = { param($seconds) Start-Sleep -Seconds $seconds }
         SendAlert         = $sendAlert
         Log               = $log
     }
 
+    $pins = Read-LauncherPins -Path $pinPath
     $state = Read-KeepaliveState -Path $statePath
     foreach ($name in 'Comms', 'AQueen') {
         if (-not $state.ContainsKey($name)) {
@@ -536,6 +635,8 @@ try {
         HealthUrl    = "http://localhost:$CommsPort/health"
         Port         = $CommsPort
         ProcessName  = 'CommsApp'
+        LauncherPath = $commsLauncher
+        PinnedSha256 = Get-PinnedHash -Pins $pins -Name 'Comms' -LauncherPath $commsLauncher
         GraceSeconds = $CommsGraceSeconds
         Launch       = {
             if (-not (Test-Path -LiteralPath $commsLauncher -PathType Leaf)) {
@@ -565,6 +666,8 @@ try {
                 HealthUrl    = "http://localhost:$AQueenPort/health"
                 Port         = $AQueenPort
                 ProcessName  = 'AQueenApp'
+                LauncherPath = $aqueenLauncher
+                PinnedSha256 = Get-PinnedHash -Pins $pins -Name 'AQueen' -LauncherPath $aqueenLauncher
                 GraceSeconds = $AQueenGraceSeconds
                 Launch       = {
                     if (-not (Test-Path -LiteralPath $aqueenLauncher -PathType Leaf)) {

@@ -294,6 +294,18 @@ Each keepalive run:
 
 A run lock (`keepalive.lock`, opened exclusively) stops two overlapping runs from both launching.
 
+**Launcher pinning.** The launchers are scripts inside repos, and they run as the owner. If an agent ever
+works in the Comms or AQueenApp repo, it could edit `run-local.ps1` and get owner code execution at the
+next relaunch. To prevent that, `install-autostart.ps1` records the SHA256 of every launcher it will use in
+`%LOCALAPPDATA%\Comms\keepalive\launchers.json`: Comms `run-local.ps1`, plus AQueen's with
+`-IncludeAQueen`. Before every relaunch the keepalive recomputes each hash. On a mismatch, or if no pin
+exists, it does **not** launch. It logs the refusal and sends the alert "launcher changed since install:
+<path>; re-run install-autostart.ps1 to accept", rate-limited like the down alerts. After an intended
+change, such as a `git pull` that touches `run-local.ps1`, review the change and re-run the installer to
+accept it. Git state is deliberately not used for this decision, because a repo's git config can be
+agent-controlled. The pin covers the launcher script only. Code that the launcher builds (`dotnet run`)
+is not pinned.
+
 **Alerts.** Comms can't announce its own outage, so the keepalive calls the Telegram Bot API
 (`sendMessage`) directly, with the `BotToken` + `ChatId` of `Comms:DefaultChannel` read from the same
 `CommsApp/appsettings.Development.json`. There is at most one down alert per app per 30 min, and one

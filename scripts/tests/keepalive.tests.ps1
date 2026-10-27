@@ -283,6 +283,88 @@ Test-Case 'run lock is exclusive' {
     }
 }
 
+Write-Host 'launcher pinning' -ForegroundColor Cyan
+
+function New-PinnedTarget {
+    param([string]$LauncherPath, [string]$PinnedSha256)
+    $pinned = $target.Clone()
+    $pinned.LauncherPath = $LauncherPath
+    $pinned.PinnedSha256 = $PinnedSha256
+    return $pinned
+}
+
+Test-Case 'launcher hash unchanged -> launches' {
+    $world = New-FakeWorld -Health @($false, $true)
+    $world.Deps.GetFileHash = { param($path) 'AAAA' }
+    $state = New-TargetState
+    $result = Invoke-KeepaliveTarget -Target (New-PinnedTarget 'D:\Git\Comms\run-local.ps1' 'AAAA') -State $state -Deps $world.Deps -AlertCooldown $cooldown
+    Assert-Equal 'Launched' $result 'outcome'
+    Assert-Equal 1 $world.Launches 'pinned launcher is launched'
+    Assert-Equal 0 $world.Alerts.Count 'no alert'
+}
+
+Test-Case 'launcher hash changed -> no launch, one alert naming the path, rate-limited' {
+    $world = New-FakeWorld -Health @($false)
+    $world.Deps.GetFileHash = { param($path) 'BBBB' }
+    $state = New-TargetState
+    $pinnedTarget = New-PinnedTarget 'D:\Git\AQueenApp\scripts\run-local.ps1' 'AAAA'
+    $result = Invoke-KeepaliveTarget -Target $pinnedTarget -State $state -Deps $world.Deps -AlertCooldown $cooldown
+    Assert-Equal 'LauncherChanged' $result 'outcome'
+    Assert-Equal 0 $world.Launches 'a modified launcher must never run'
+    Assert-Equal 1 $world.Alerts.Count 'owner is alerted'
+    StringAssert-Contains $world.Alerts[0] 'launcher changed since install: D:\Git\AQueenApp\scripts\run-local.ps1'
+    StringAssert-Contains $world.Alerts[0] 're-run install-autostart.ps1 to accept'
+    if (-not ($world.Logs | Where-Object { $_.Contains('launcher changed since install') })) {
+        throw 'refusal must be logged'
+    }
+
+    $world.Now = $world.Now.AddMinutes(15)
+    $null = Invoke-KeepaliveTarget -Target $pinnedTarget -State $state -Deps $world.Deps -AlertCooldown $cooldown
+    Assert-Equal 0 $world.Launches 'still refused on the next run'
+    Assert-Equal 1 $world.Alerts.Count 'second refusal inside 30 min is suppressed'
+}
+
+Test-Case 'no pin recorded -> no launch' {
+    $world = New-FakeWorld -Health @($false)
+    $world.Deps.GetFileHash = { param($path) 'AAAA' }
+    $state = New-TargetState
+    $result = Invoke-KeepaliveTarget -Target (New-PinnedTarget 'D:\Git\Comms\run-local.ps1' $null) -State $state -Deps $world.Deps -AlertCooldown $cooldown
+    Assert-Equal 'LauncherChanged' $result 'an unpinned launcher is treated as unverified'
+    Assert-Equal 0 $world.Launches 'unverified launcher must not run'
+}
+
+Test-Case 'reinstall updates the pin (real SHA256 on a temp launcher)' {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) "keepalive-test-$([guid]::NewGuid())"
+    $null = New-Item -ItemType Directory -Path $dir
+    try {
+        $launcher = Join-Path $dir 'run-local.ps1'
+        $pinFile = Join-Path $dir 'launchers.json'
+        Set-Content -LiteralPath $launcher -Value 'Write-Host original'
+        Write-LauncherPins -Path $pinFile -Launchers @{ Comms = $launcher }
+        $firstPin = (Read-LauncherPins -Path $pinFile).Comms
+
+        Set-Content -LiteralPath $launcher -Value 'Write-Host tampered'
+        $world = New-FakeWorld -Health @($false)
+        $world.Deps.GetFileHash = { param($path) Get-LauncherHash -Path $path }
+        $state = New-TargetState
+        $result = Invoke-KeepaliveTarget -Target (New-PinnedTarget $launcher $firstPin.Sha256) -State $state -Deps $world.Deps -AlertCooldown $cooldown
+        Assert-Equal 'LauncherChanged' $result 'tampered launcher refused'
+
+        Write-LauncherPins -Path $pinFile -Launchers @{ Comms = $launcher }
+        $secondPin = (Read-LauncherPins -Path $pinFile).Comms
+        Assert-Equal $true ($firstPin.Sha256 -ne $secondPin.Sha256) 'reinstall records the new hash'
+        Assert-Equal (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash $secondPin.Sha256 'pin is the SHA256 of the current file'
+
+        $world2 = New-FakeWorld -Health @($false, $true)
+        $world2.Deps.GetFileHash = { param($path) Get-LauncherHash -Path $path }
+        $result2 = Invoke-KeepaliveTarget -Target (New-PinnedTarget $launcher $secondPin.Sha256) -State (New-TargetState) -Deps $world2.Deps -AlertCooldown $cooldown
+        Assert-Equal 'Launched' $result2 'accepted launcher runs after reinstall'
+    }
+    finally {
+        Remove-Item -LiteralPath $dir -Recurse -ErrorAction SilentlyContinue
+    }
+}
+
 Write-Host 'install-autostart.ps1' -ForegroundColor Cyan
 
 Test-Case 'default interval is 15 min, with a logon trigger that repeats' {
