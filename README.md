@@ -214,3 +214,7 @@ Alternatives to the local file, both also out of git:
 
 In production, supply secrets via environment variables or a secret store (e.g. Key
 Vault); never via a committed file.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
